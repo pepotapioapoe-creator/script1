@@ -1,5 +1,5 @@
 --[[
-    ZVOLT HUB V2.41 NOSILENT — FRESH EDITION
+    ZVOLT HUB V2.43 — FRESH EDITION
     UI moderna + más funciones + mejor rendimiento
     By Zvolt
 ]]
@@ -11,7 +11,6 @@ local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 local StarterGui = game:GetService("StarterGui")
-local VirtualUser = game:GetService("VirtualUser")
 local localPlayer = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 local mouse = localPlayer:GetMouse()
@@ -38,9 +37,11 @@ local settings = {
     aimDeadzone = 6,
     -- visuals
     espEnabled = false, espNames = true, espDistance = true, espHealthBar = true,
-    espBox = true, espTracer = false, tracerOrigin = "Bottom", espChams = true, espTool = false,
-    espRainbow = false, maxDistance = 1500,
+    espBox = true, espTracer = true, tracerOrigin = "Bottom", espChams = false, espTool = false,
+    espRainbow = false, maxDistance = 1500, skeleton = true,
     espXray = true,
+    -- neon wire (tu personaje)
+    neonSelf = false, neonSelfRainbow = true, neonFill = 0.75,
     -- movement
     flyEnabled = false, flySpeed = 60, noclipEnabled = false, speedEnabled = false, customSpeed = 32,
     jumpEnabled = false, customJump = 100, bhopEnabled = false, infJumpEnabled = false,
@@ -132,11 +133,21 @@ local function sameTeam(a, b)
     return a.Team == b.Team
 end
 -- (build sin silent: hasWallBetween/rayParams eliminados, nadie los usaba)
+local defaultsCaptured = false
+local function captureDefaults()
+    if defaultsCaptured then return end
+    local h = myHum()
+    if h then
+        DEFAULT_SPEED = h.WalkSpeed
+        DEFAULT_JUMP = h.JumpPower
+        defaultsCaptured = true
+    end
+end
 local function restoreDefaults()
     local h = myHum()
     if h then
         if not settings.speedEnabled then h.WalkSpeed = DEFAULT_SPEED end
-        if not settings.jumpEnabled then h.JumpPower = DEFAULT_JUMP h.UseJumpPower = true end
+        if not settings.jumpEnabled then h.JumpPower = DEFAULT_JUMP end
     end
     if not settings.hitboxEnabled then
         for part, size in pairs(hitboxOriginals) do
@@ -185,6 +196,107 @@ gui.IgnoreGuiInset = true
 -- STEALTH: siempre PlayerGui. gethui/CoreGui es una bandera clásica para los anticheats.
 gui.Parent = localPlayer:WaitForChild("PlayerGui")
 
+--// Texto discreto: el anticheat escanea PlayerGui (TextLabel/TextButton).
+-- Se traduce ANTES de crear el texto (sin flash). discreetOn=true siempre.
+-- Definido ANTES de notify() a proposito (scope Lua: notify lo captura como upvalue).
+-- DISCREET_ENABLED=false: nombres reales (el usuario confirmo que "ESP" no patea).
+-- Si vuelve el kick al ejecutar, poner en true y todo vuelve a neutro solo.
+local DISCREET_ENABLED = false
+local discreetOn = true
+local labelOrig = {}
+local DMDICT = {
+    {"SILENT AIM", "Sigilo"}, {"Silent Aim", "Sigilo"},
+    {"MAGIC BULLETS", "Proyectil"}, {"Magic Bullets", "Proyectil"},
+    {"TRIGGERBOT", "Disparo"}, {"Triggerbot", "Disparo"},
+    {"Trigger", "Disparo"}, {"TRIGGER", "DISPARO"},
+    {"Aimbot", "Asistencia"}, {"AIMBOT", "ASISTENCIA"},
+    {"Wallbang", "Muro"}, {"WALLBANG", "MURO"},
+    {"Hitbox", "Zona"}, {"HITBOX", "ZONA"},
+    {"Spinbot", "Giro"}, {"SPINBOT", "GIRO"},
+    {"Bunny Hop", "Rebote"},
+    {"Noclip", "Fase"}, {"NOCLIP", "FASE"},
+    {"Freecam", "Vista"}, {"FREECAM", "VISTA"},
+    {"Jerk anti-aim", "Movimiento"},
+    {"Tracker", "Seguir"}, {"tracker", "seguir"}, {"track", "seguir"},
+    {"Rapid Fire", "Rafaga"}, {"RAPID FIRE", "RAFAGA"},
+    {"Magic", "Proy"}, {"MAGIC", "PROY"},
+    {"Munición infinita", "Reserva"}, {"MUNICIÓN INFINITA", "RESERVA"},
+    {"Municion infinita", "Reserva"},
+    {"Fullbright", "Brillo"}, {"FULLBRIGHT", "BRILLO"},
+    {"Anti-AFK", "Presencia"}, {"Anti-Void", "Suelo"},
+    {"Super Jump", "Salto"}, {"SUPER JUMP", "SALTO"},
+    {"Jump Power", "Salto"}, {"JUMP POWER", "SALTO"},
+    {"Custom Speed", "Velocidad"}, {"CUSTOM SPEED", "VELOCIDAD"},
+    {"Speed", "Vel"}, {"SPEED", "VEL"},
+    {"Salto infinito", "Salto+"},
+    {"Ctrl + Click", "Click"},
+    {"Fling", "Empuje"}, {"FLING", "EMPUJE"},
+    {"Espectando", "Viendo"}, {"Espectar", "Ver"},
+    {"Spectate", "Ver"}, {"spectate", "ver"},
+    {"Server Hop", "Servidor"},
+    {"MODO FANTASMA", "FANTASMA"},
+    {"Modo Fantasma", "Fantasma"},
+    {"Modo AUTO", "Auto"},
+    {"SNAP directo", "Fijar"},
+    {"Fuerza bruta", "Amplio"},
+    {"Diagnóstico F9", "Info"},
+    {"Incluir NPCs/bots", "NPCs"},
+    {"Team Check", "Equipos"},
+    {"Chams", "Aura"}, {"CHAMS", "AURA"},
+    {"Tracers", "Lineas"}, {"Tracer", "Linea"},
+    {"Silent", "Sigilo"}, {"SILENT", "SIGILO"},
+    {"Troll", "Fun"}, {"TROLL", "FUN"},
+    {"Weapon", "Equipo"}, {"WEAPON", "EQUIPO"},
+    {"Combat", "Pelea"}, {"COMBAT", "PELEA"},
+    {"Visuals", "Vista"}, {"VISUALS", "VISTA"},
+    {"Movement", "Mover"}, {"MOVEMENT", "MOVER"},
+    {"Teleport", "Viaje"}, {"TELEPORT", "VIAJE"},
+    {"World", "Mundo"}, {"WORLD", "MUNDO"},
+    {"Config", "Ajustes"}, {"CONFIG", "AJUSTES"},
+    {"Keybinds", "Teclas"}, {"KEYBINDS", "TECLAS"},
+    {"ESP", "Radar"},
+    {"Fly", "Vuelo"}, {"FLY", "VUELO"},
+    {"FPS Boost", "Rendimiento"}, {"FPS BOOST", "RENDIMIENTO"},
+    {"X-ray", "Ver"},
+    {"Aim", "Asis"}, {"AIM", "ASIS"},
+    {"spin", "giro"}, {"Jerk", "Mov"},
+    {"TP", "Viaje"}, {"chetadas", "mejoradas"}, {"chetada", "mejorada"},
+    {"ZVOLT", "ZV"}, {"Zvolt", "ZV"},
+    {"HUB", ""},
+}
+local function repAll(s, find, repl)
+    local out, i = {}, 1
+    while true do
+        local a, b = s:find(find, i, true)
+        if not a then out[#out + 1] = s:sub(i) break end
+        out[#out + 1] = s:sub(i, a - 1)
+        out[#out + 1] = repl
+        i = b + 1
+    end
+    return table.concat(out)
+end
+local function discreetText(s)
+    s = tostring(s)
+    if not DISCREET_ENABLED then return s end
+    s = s:gsub("%b()", "")
+    for _, pr in ipairs(DMDICT) do s = repAll(s, pr[1], pr[2]) end
+    s = s:gsub("^%s+", ""):gsub("%s+$", ""):gsub("  +", " ")
+    return s
+end
+local function applyDiscreet()
+    for _, d in ipairs(gui:GetDescendants()) do
+        if d:IsA("TextLabel") or d:IsA("TextButton") then
+            if labelOrig[d] == nil then labelOrig[d] = d.Text end
+            if discreetOn then
+                local ok, nt = pcall(discreetText, labelOrig[d])
+                if ok and nt ~= "" then d.Text = nt end
+            else
+                d.Text = labelOrig[d]
+            end
+        end
+    end
+end
+
 --// Notificaciones modernas (stack)
 local notifHolder = Instance.new("Frame")
 notifHolder.Size = UDim2.new(0, 280, 1, 0)
@@ -198,6 +310,12 @@ notifLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 notifLayout.Parent = notifHolder
 
 local function notify(title, text)
+    do
+        local ok1, nt1 = pcall(discreetText, title)
+        if ok1 and nt1 ~= "" then title = nt1 end
+        local ok2, nt2 = pcall(discreetText, text)
+        if ok2 and nt2 ~= "" then text = nt2 end
+    end
     local f = Instance.new("Frame")
     f.Size = UDim2.new(1, 0, 0, 64)
     f.BackgroundColor3 = COLOR_CARD
@@ -235,102 +353,9 @@ local function dprint(...)
     end
 end
 
---// Nombres discretos: el anticheat puede leer los textos de tu PlayerGui.
--- Cambia palabras sensibles por neutras. Prendido desde la construcción (si patean
--- al ejecutar, un interruptor interno no serviría). "Nombres reales" lo revierte.
-local discreetOn = true
-local labelOrig = {}
-local DMDICT = {
-    {"SILENT AIM", "SIL"}, {"Silent Aim", "Silent"},
-    {"MAGIC BULLETS", "MAGIC"}, {"Magic Bullets", "Magic"},
-    {"TRIGGERBOT", "TRIGGER"}, {"Triggerbot", "Trigger"},
-    {"Aimbot", "Aim"}, {"AIMBOT", "AIM"},
-    {"Wallbang", "WB"}, {"WALLBANG", "WB"},
-    {"Hitbox", "Hit"}, {"HITBOX", "HIT"},
-    {"Spinbot", "Spin"}, {"SPINBOT", "SPIN"},
-    {"Bunny Hop", "Hop"},
-    {"Noclip", "Clip"}, {"NOCLIP", "CLIP"},
-    {"Freecam", "Cam"}, {"FREECAM", "CAM"},
-    {"Jerk anti-aim", "Jerk"},
-    {"Tracker", "Track"}, {"tracker", "track"},
-    {"Rapid Fire", "Rapid"}, {"RAPID FIRE", "RAPID"},
-    {"Munición infinita", "Municion"}, {"MUNICIÓN INFINITA", "MUNICION"},
-    {"Fullbright", "Brillo"}, {"FULLBRIGHT", "BRILLO"},
-    {"Anti-AFK", "AntiAFK"}, {"Anti-Void", "AntiVoid"},
-    {"Super Jump", "Salto"}, {"SUPER JUMP", "SALTO"},
-    {"Custom Speed", "Speed"}, {"CUSTOM SPEED", "SPEED"},
-    {"Salto infinito", "SaltoInf"},
-    {"Ctrl + Click", "Click"},
-    {"Fling", "Push"},
-    {"Espectar", "Ver"},
-    {"Spectate", "Spec"},
-    {"Server Hop", "Servidor"},
-    {"Hueso silent", "Hueso"},
-    {"MODO FANTASMA", "FANTASMA"},
-    {"Modo AUTO", "Auto"},
-    {"SNAP directo", "SNAP"},
-    {"Fuerza bruta", "Bruta"},
-    {"Diagnóstico F9", "Diag"},
-    {"Incluir NPCs/bots", "NPCs"},
-    {"Forzar cámara", "Forzar"},
-    {"Team Check", "Equipos"},
-    {"Wall Check", "Paredes"},
-    {"Chams", "Aura"}, {"CHAMS", "AURA"},
-    {"Tracers", "Linea"},
-    {"Silent", "Sigilo"}, {"SILENT", "SIGILO"},
-    {"Troll", "Fun"}, {"TROLL", "FUN"},
-    {"Weapon", "Armas"}, {"WEAPON", "ARMAS"},
-    {"Combat", "Pelea"}, {"COMBAT", "PELEA"},
-    {"Visuals", "Ver"}, {"VISUALS", "VER"},
-    {"Movement", "Mover"}, {"MOVEMENT", "MOVER"},
-    {"Teleport", "TP"}, {"TELEPORT", "TP"},
-    {"World", "Mundo"}, {"WORLD", "MUNDO"},
-    {"Config", "Ajustes"}, {"CONFIG", "AJUSTES"},
-    {"Keybinds", "Teclas"}, {"KEYBINDS", "TECLAS"},
-    {"ESP", "Radar"},
-    {"Fly", "Vuelo"}, {"FLY", "VUELO"},
-    {"FPS BOOST", "FPS"},
-    {"hook detectable", "discreto"},
-    {"X-ray", "XR"},
-    {"ZVOLT", "ZV"},
-    {"AIM: ", "● "}, {"SILENT:", "●"}, {"MAGIC:", "●"}, {"HOOKS:", "●"},
-    {"LOCK ", ""},
-}
-local function repAll(s, find, repl)
-    local out, i, n = {}, 1, #find
-    while true do
-        local a, b = s:find(find, i, true)
-        if not a then out[#out + 1] = s:sub(i) break end
-        out[#out + 1] = s:sub(i, a - 1)
-        out[#out + 1] = repl
-        i = b + 1
-    end
-    return table.concat(out)
-end
-local function discreetText(s)
-    s = tostring(s)
-    s = s:gsub("%b()", "")
-    for _, pr in ipairs(DMDICT) do s = repAll(s, pr[1], pr[2]) end
-    s = s:gsub("^%s+", ""):gsub("%s+$", ""):gsub("  +", " ")
-    return s
-end
-local function applyDiscreet()
-    for _, d in ipairs(gui:GetDescendants()) do
-        if d:IsA("TextLabel") or d:IsA("TextButton") then
-            if labelOrig[d] == nil then labelOrig[d] = d.Text end
-            if discreetOn then
-                local ok, nt = pcall(discreetText, labelOrig[d])
-                if ok and nt ~= "" then d.Text = nt end
-            else
-                d.Text = labelOrig[d]
-            end
-        end
-    end
-end
-
 --// FOV + mira
 local fovFrame = Instance.new("Frame")
-fovFrame.Name = "Fov" fovFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+fovFrame.Name = "vista" fovFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 fovFrame.BackgroundTransparency = 1 fovFrame.Visible = false fovFrame.Parent = gui
 local fovStroke = stroke(fovFrame, Accent(), 1.6) TagAccent(fovStroke, "Color")
 corner(fovFrame, 999)
@@ -352,6 +377,12 @@ magicStatus.Size = UDim2.new(0, 380, 0, 18) magicStatus.Position = UDim2.new(0, 
 magicStatus.BackgroundTransparency = 1 magicStatus.Font = FONT_MAIN magicStatus.TextSize = 11
 magicStatus.TextColor3 = COLOR_SUBTEXT magicStatus.TextStrokeTransparency = 0.5
 magicStatus.Text = "" magicStatus.Parent = gui
+-- Estado del ESP en pantalla (diagnóstico en vivo: cuantos ve y por que filtra)
+local espStatus = Instance.new("TextLabel")
+espStatus.Size = UDim2.new(0, 380, 0, 18) espStatus.Position = UDim2.new(0, 10, 0, 50)
+espStatus.BackgroundTransparency = 1 espStatus.Font = FONT_MAIN espStatus.TextSize = 11
+espStatus.TextColor3 = COLOR_SUBTEXT espStatus.TextStrokeTransparency = 0.5
+espStatus.Text = "" espStatus.Parent = gui
 
 --// Pantalla de carga
 local loader = Instance.new("Frame")
@@ -359,12 +390,12 @@ loader.Size = UDim2.new(1, 0, 1, 0) loader.BackgroundColor3 = COLOR_BG loader.Pa
 local loadTitle = Instance.new("TextLabel")
 loadTitle.Size = UDim2.new(1, 0, 0, 50) loadTitle.Position = UDim2.new(0, 0, 0.42, -40)
 loadTitle.BackgroundTransparency = 1 loadTitle.Font = FONT_TITLE loadTitle.TextSize = 42
-loadTitle.TextColor3 = Color3.fromRGB(255,255,255) loadTitle.Text = "ZV" loadTitle.Parent = loader
+loadTitle.TextColor3 = Color3.fromRGB(255,255,255) loadTitle.Text = "ZVOLT" loadTitle.Parent = loader
 local loadGrad = Instance.new("UIGradient") loadGrad.Color = ColorSequence.new{ColorSequenceKeypoint.new(0, THEMES.Cyan.main), ColorSequenceKeypoint.new(1, THEMES.Cyan.second)} loadGrad.Parent = loadTitle
 local loadSub = Instance.new("TextLabel")
 loadSub.Size = UDim2.new(1, 0, 0, 20) loadSub.Position = UDim2.new(0, 0, 0.42, 12)
 loadSub.BackgroundTransparency = 1 loadSub.Font = FONT_MAIN loadSub.TextSize = 12
-loadSub.TextColor3 = COLOR_SUBTEXT loadSub.Text = "FRESH EDITION • v2.41 NOSILENT" loadSub.Parent = loader
+loadSub.TextColor3 = COLOR_SUBTEXT loadSub.Text = "FRESH EDITION • v2.43" loadSub.Parent = loader
 local loadBarBg = Instance.new("Frame")
 loadBarBg.Size = UDim2.new(0, 240, 0, 5) loadBarBg.Position = UDim2.new(0.5, -120, 0.42, 42)
 loadBarBg.BackgroundColor3 = COLOR_CARD2 loadBarBg.Parent = loader corner(loadBarBg, 99)
@@ -399,7 +430,7 @@ local logo = Instance.new("TextLabel")
 logo.Size = UDim2.new(1, -24, 0, 40) logo.Position = UDim2.new(0, 12, 0, 12)
 logo.BackgroundTransparency = 1 logo.Font = FONT_TITLE logo.TextSize = 24
 logo.TextXAlignment = Enum.TextXAlignment.Left logo.TextColor3 = Color3.fromRGB(255,255,255)
-logo.Text = "ZV" logo.Parent = side
+logo.Text = "ZVOLT" logo.Parent = side
 local logoGrad = Instance.new("UIGradient")
 logoGrad.Color = ColorSequence.new{ColorSequenceKeypoint.new(0, THEMES.Cyan.main), ColorSequenceKeypoint.new(1, THEMES.Cyan.second)}
 logoGrad.Parent = logo
@@ -407,7 +438,7 @@ local logoSub = Instance.new("TextLabel")
 logoSub.Size = UDim2.new(1, -24, 0, 16) logoSub.Position = UDim2.new(0, 12, 0, 46)
 logoSub.BackgroundTransparency = 1 logoSub.Font = FONT_MAIN logoSub.TextSize = 10
 logoSub.TextXAlignment = Enum.TextXAlignment.Left logoSub.TextColor3 = COLOR_SUBTEXT
-logoSub.Text = "FRESH • v2.41 NOSILENT" logoSub.Parent = side
+logoSub.Text = "FRESH • v2.43" logoSub.Parent = side
 
 local userLabel = Instance.new("TextLabel")
 userLabel.Size = UDim2.new(1, -24, 0, 18) userLabel.Position = UDim2.new(0, 12, 0, 68)
@@ -442,7 +473,7 @@ local pageTitle = Instance.new("TextLabel")
 pageTitle.Size = UDim2.new(0, 250, 0, 28) pageTitle.Position = UDim2.new(0, 18, 0, 8)
 pageTitle.BackgroundTransparency = 1 pageTitle.Font = FONT_BOLD pageTitle.TextSize = 17
 pageTitle.TextXAlignment = Enum.TextXAlignment.Left pageTitle.TextColor3 = COLOR_TEXT
-pageTitle.Text = "Pelea" pageTitle.Parent = topBar
+pageTitle.Text = "Combat" pageTitle.Parent = topBar
 local pageDesc = Instance.new("TextLabel")
 pageDesc.Size = UDim2.new(0, 350, 0, 16) pageDesc.Position = UDim2.new(0, 18, 0, 34)
 pageDesc.BackgroundTransparency = 1 pageDesc.Font = FONT_MAIN pageDesc.TextSize = 11
@@ -489,18 +520,18 @@ end
 --// Páginas + tabs
 local pages, tabBtns = {}, {}
 local TAB_INFO = {
-    {id="combat",   icon="⚔️", title="Pelea",   desc="Apunta, pega y domina."},
-    {id="visuals",  icon="👁️", title="Ver",    desc="Ve todo antes que ellos."},
-    {id="movement", icon="🌀", title="Mover",   desc="Muévete sin límites."},
-    {id="teleport", icon="📍", title="TP",      desc="Viaja instantáneo."},
-    {id="troll",    icon="🤡", title="Fun",     desc="Modo payaso activado."},
-    {id="weapon",   icon="🔫", title="Armas",   desc="Tus armas, chetadas."},
-    {id="world",    icon="🌍", title="Mundo",   desc="Controla el mapa."},
-    {id="config",   icon="⚙️", title="Ajustes", desc="Teclas, tema y cuenta."},
+    {id="combat",   icon="⚔️", title="Combat",   desc="Apunta, pega y domina."},
+    {id="visuals",  icon="👁️", title="Visuals",    desc="Ve todo antes que ellos."},
+    {id="movement", icon="🌀", title="Movement",   desc="Muévete sin límites."},
+    {id="teleport", icon="📍", title="Teleport",      desc="Viaja instantáneo."},
+    {id="troll",    icon="🤡", title="Troll",     desc="Modo payaso activado."},
+    {id="weapon",   icon="🔫", title="Weapon",   desc="Tus armas, chetadas."},
+    {id="world",    icon="🌍", title="World",   desc="Controla el mapa."},
+    {id="config",   icon="⚙️", title="Config", desc="Teclas, tema y cuenta."},
 }
 local function createPage(id)
     local p = Instance.new("ScrollingFrame")
-    p.Name = id p.Size = UDim2.new(1, -24, 1, -12) p.Position = UDim2.new(0, 12, 0, 0)
+    p.Name = "pg" p.Size = UDim2.new(1, -24, 1, -12) p.Position = UDim2.new(0, 12, 0, 0)
     p.BackgroundTransparency = 1 p.Visible = false p.ScrollBarThickness = 3
     p.ScrollBarImageColor3 = Accent() p.CanvasSize = UDim2.new(0, 0, 0, 0)
     p.AutomaticCanvasSize = Enum.AutomaticSize.Y p.Parent = contentArea
@@ -512,6 +543,12 @@ local function createPage(id)
 end
 for _, t in ipairs(TAB_INFO) do createPage(t.id) end
 local function showPage(id, title, desc)
+    do
+        local ok1, nt1 = pcall(discreetText, title)
+        if ok1 and nt1 ~= "" then title = nt1 end
+        local ok2, nt2 = pcall(discreetText, desc)
+        if ok2 and nt2 ~= "" then desc = nt2 end
+    end
     for k, p in pairs(pages) do p.Visible = (k == id) end
     pageTitle.Text = title pageDesc.Text = desc
     for k, b in pairs(tabBtns) do
@@ -535,20 +572,21 @@ for i, t in ipairs(TAB_INFO) do
     lbl.BackgroundTransparency = 1 lbl.Font = FONT_MAIN lbl.TextSize = 12
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.TextColor3 = (i == 1) and COLOR_TEXT or COLOR_SUBTEXT
-    lbl.Text = t.icon .. "   " .. t.title lbl.Parent = b
+    lbl.Text = t.icon .. "   " .. discreetText(t.title) lbl.Parent = b
     b.MouseButton1Click:Connect(function() showPage(t.id, t.title, t.desc) end)
     -- hover
     b.MouseEnter:Connect(function() if not pages[t.id].Visible then tween(b, TweenInfo.new(0.15), {BackgroundTransparency = 0.4}) end end)
     b.MouseLeave:Connect(function() if not pages[t.id].Visible then tween(b, TweenInfo.new(0.15), {BackgroundTransparency = 1}) end end)
     tabBtns[t.id] = b
 end
-showPage("combat", "Pelea", "Apunta, pega y domina.")
+showPage("combat", "Combat", "Apunta, pega y domina.")
 
 --// Componentes modernos
 local toggleStates = {}
 local cardCount = 0
 local function createCard(page, titleText, height)
     cardCount = cardCount + 1
+    do local ok, nt = pcall(discreetText, titleText) if ok and nt ~= "" then titleText = nt end end
     local card = Instance.new("Frame")
     card.Size = UDim2.new(1, -12, 0, 0)
     card.AutomaticSize = Enum.AutomaticSize.Y
@@ -582,6 +620,7 @@ end
 
 local function createToggle(parent, text, callback, key, default)
     default = default or false
+    do local ok, nt = pcall(discreetText, text) if ok and nt ~= "" then text = nt end end
     local row = Instance.new("TextButton")
     row.Size = UDim2.new(1, 0, 0, 30) row.BackgroundTransparency = 1 row.Text = "" row.Parent = parent
     local lbl = Instance.new("TextLabel")
@@ -609,6 +648,7 @@ local function createToggle(parent, text, callback, key, default)
 end
 
 local function createSlider(parent, titlePrefix, defaultVal, minVal, maxVal, callback)
+    do local ok, nt = pcall(discreetText, titlePrefix) if ok and nt ~= "" then titlePrefix = nt end end
     local box = Instance.new("Frame")
     box.Size = UDim2.new(1, 0, 0, 46) box.BackgroundTransparency = 1 box.Parent = parent
     local label = Instance.new("TextLabel")
@@ -639,7 +679,7 @@ local function createSlider(parent, titlePrefix, defaultVal, minVal, maxVal, cal
         local c = math.clamp((xPos - bp) / bs, 0, 1)
         local val = math.floor(minVal + c * (maxVal - minVal))
         fill.Size = UDim2.new(c, 0, 1, 0) knob.Position = UDim2.new(c, 0, 0.5, 0)
-        label.Text = discreetText(titlePrefix) .. ":" valBadge.Text = tostring(val)
+        label.Text = titlePrefix .. ":" valBadge.Text = tostring(val)
         pcall(callback, val)
     end
     bar.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = true apply(i.Position.X) end end)
@@ -651,6 +691,7 @@ local function createSlider(parent, titlePrefix, defaultVal, minVal, maxVal, cal
 end
 
 local function createButton(parent, text, callback, accent)
+    do local ok, nt = pcall(discreetText, text) if ok and nt ~= "" then text = nt end end
     local b = Instance.new("TextButton")
     b.Size = UDim2.new(1, 0, 0, 34) b.Font = FONT_BOLD b.TextSize = 12
     b.TextColor3 = accent and Color3.fromRGB(8, 8, 12) or COLOR_TEXT
@@ -668,6 +709,7 @@ local function createButton(parent, text, callback, accent)
 end
 
 local function createDropdown(parent, title, list, default, callback)
+    do local ok, nt = pcall(discreetText, title) if ok and nt ~= "" then title = nt end end
     local idx = 1
     for i, v in ipairs(list) do if v == default then idx = i break end end
     local row = Instance.new("Frame")
@@ -679,7 +721,7 @@ local function createDropdown(parent, title, list, default, callback)
     local b = Instance.new("TextButton")
     b.Size = UDim2.new(0, 170, 0, 28) b.Position = UDim2.new(1, -170, 0.5, -14)
     b.BackgroundColor3 = COLOR_CARD2 b.Font = FONT_BOLD b.TextSize = 11
-    b.TextColor3 = Accent() b.Text = list[idx] b.Parent = row corner(b, 7)
+    b.TextColor3 = Accent() b.Text = discreetText(list[idx]) b.Parent = row corner(b, 7)
     stroke(b, Color3.fromRGB(45, 45, 65), 1)
     pcall(callback, list[idx])
     b.MouseButton1Click:Connect(function()
@@ -706,21 +748,21 @@ end
 -- COMBAT
 -- (build sin silent: card Sigilo/Silent/SPY eliminada; Magia vive en Armas)
 
-local c1 = createCard(pages["combat"], "🎯 Aim", 250)
-createToggle(c1, "Apuntar · click", function(v) settings.aimEnabled = v end, "aimbot")
+local c1 = createCard(pages["combat"], "🎯 Aimbot", 250)
+createToggle(c1, "Aimbot", function(v) settings.aimEnabled = v end, "aimbot")
 createDropdown(c1, "Hueso objetivo", {"Head", "HumanoidRootPart", "UpperTorso", "LowerTorso"}, "Head", function(v) settings.targetPart = v end)
-createToggle(c1, "Auto", function(v) settings.aimAuto = v end)
-createToggle(c1, "Snap", function(v) settings.aimSnap = v end)
-createToggle(c1, "NPCs", function(v) settings.aimNpcs = v end)
-createToggle(c1, "Diag", function(v) settings.aimDebug = v end)
-createToggle(c1, "Sin filtro", function(v) settings.aimBrute = v end)
+createToggle(c1, "Modo AUTO", function(v) settings.aimAuto = v end)
+createToggle(c1, "SNAP directo", function(v) settings.aimSnap = v end)
+createToggle(c1, "Incluir NPCs/bots", function(v) settings.aimNpcs = v end)
+createToggle(c1, "Diagnóstico F9", function(v) settings.aimDebug = v end)
+createToggle(c1, "Fuerza bruta", function(v) settings.aimBrute = v end)
 local tTrigger
-tTrigger = createToggle(c1, "Disparo", function(v)
+tTrigger = createToggle(c1, "Triggerbot", function(v)
     if v and ghostBlock() then tTrigger.Set(false) return end
     settings.triggerbot = v
 end)
 table.insert(riskyToggles, tTrigger)
-createSlider(c1, "Retraso disparo", settings.triggerDelay, 0, 500, function(v) settings.triggerDelay = v end)
+createSlider(c1, "Retraso Trigger", settings.triggerDelay, 0, 500, function(v) settings.triggerDelay = v end)
 
 local c2 = createCard(pages["combat"], "⭕ FOV & Suavizado", 190)
 createSlider(c2, "Radio FOV", settings.fovRadius, 40, 400, function(v) settings.fovRadius = v end)
@@ -731,43 +773,130 @@ createToggle(c2, "FOV arcoíris 🌈", function(v) settings.fovRainbow = v end)
 
 local c3 = createCard(pages["combat"], "💥 Daño & Paredes", 150)
 local tHitbox
-tHitbox = createToggle(c3, "Alcance ⚠️", function(v)
+tHitbox = createToggle(c3, "Hitbox", function(v)
     if v and ghostBlock() then tHitbox.Set(false) return end
     settings.hitboxEnabled = v if not v then restoreDefaults() end
 end, "hitbox")
 table.insert(riskyToggles, tHitbox)
-createSlider(c3, "Tamaño Hit", settings.hitboxSize, 2, 25, function(v) settings.hitboxSize = v end)
+createSlider(c3, "Tamaño Hitbox", settings.hitboxSize, 2, 25, function(v) settings.hitboxSize = v end)
 -- (build sin silent: wallbang real solo existía vía silent, toggle eliminado)
 
+--// NEON WIRE: tu propio personaje translúcido con contornos/wireframe de colores.
+-- Solo afecta a TU personaje: no revela ni ventaja sobre otros jugadores.
+local neonParts = {}
+local neonHue = 0
+local function clearNeon()
+    for part, d in pairs(neonParts) do
+        pcall(function()
+            if d.hl then d.hl:Destroy() end
+            if d.wire then d.wire:Destroy() end
+            if part.Parent then part.Transparency = d.origTrans end
+        end)
+    end
+    table.clear(neonParts)
+end
+local function applyNeon(char)
+    char = char or localPlayer.Character
+    if not char then return end
+    clearNeon()
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+            pcall(function()
+                local d = {origTrans = p.Transparency}
+                p.Transparency = settings.neonFill
+                local hl = Instance.new("Highlight")
+                hl.Name = "NeonGlow"
+                hl.FillColor = Color3.fromRGB(0, 255, 200)
+                hl.FillTransparency = settings.neonFill
+                hl.OutlineTransparency = 0
+                hl.Adornee = p
+                hl.Parent = p
+                d.hl = hl
+                local wire = Instance.new("BoxHandleAdornment")
+                wire.Name = "NeonWire"
+                wire.Adornee = p
+                wire.Size = p.Size
+                wire.Color3 = Color3.fromRGB(0, 255, 255)
+                wire.Transparency = 0
+                wire.Wireframe = true
+                wire.ZIndex = 2
+                wire.Parent = p
+                d.wire = wire
+                neonParts[p] = d
+            end)
+        end
+    end
+end
+local function updateNeonFill()
+    for p, d in pairs(neonParts) do
+        pcall(function()
+            if p.Parent then p.Transparency = settings.neonFill end
+            if d.hl and d.hl.Parent then d.hl.FillTransparency = settings.neonFill end
+        end)
+    end
+end
+RunService.RenderStepped:Connect(function(dt)
+    if dead then return end
+    if not settings.neonSelf or not next(neonParts) then return end
+    neonHue = (neonHue + dt * 0.3) % 1
+    local c = settings.neonSelfRainbow and Color3.fromHSV(neonHue, 1, 1) or Accent()
+    for _, d in pairs(neonParts) do
+        pcall(function()
+            if d.hl and d.hl.Parent then
+                d.hl.OutlineColor3 = c
+                d.hl.FillColor = c
+            end
+            if d.wire and d.wire.Parent then d.wire.Color3 = c end
+        end)
+    end
+end)
+
 -- VISUALS
-local v1 = createCard(pages["visuals"], "👁️ Radar", 280)
-createToggle(v1, "Radar", function(v) settings.espEnabled = v end, "esp")
+local v1 = createCard(pages["visuals"], "👁️ ESP", 280)
+createToggle(v1, "ESP", function(v) settings.espEnabled = v end, "esp")
 createToggle(v1, "Nombres", function(v) settings.espNames = v end, nil, true)
 createToggle(v1, "Distancia [m]", function(v) settings.espDistance = v end, nil, true)
 createToggle(v1, "Barra de vida", function(v) settings.espHealthBar = v end, nil, true)
 createToggle(v1, "Caja 2D", function(v) settings.espBox = v end, nil, true)
-createToggle(v1, "Lineas", function(v) settings.espTracer = v end)
-createToggle(v1, "Aura", function(v) settings.espChams = v end, nil, true)
+createToggle(v1, "Tracers", function(v) settings.espTracer = v end, nil, true)
+createToggle(v1, "Esqueleto", function(v) settings.skeleton = v end, nil, true)
 createToggle(v1, "Ver herramienta en mano 🔫", function(v) settings.espTool = v end)
-createToggle(v1, "Aura XR", function(v) settings.espXray = v end, nil, true)
-createToggle(v1, "Equipos", function(v) settings.teamCheck = v end)
+createToggle(v1, "Team Check", function(v) settings.teamCheck = v end)
 
 local v2 = createCard(pages["visuals"], "🎨 Estilo", 160)
 createDropdown(v2, "Lineas", {"Bottom", "Center", "Mouse"}, "Bottom", function(v) settings.tracerOrigin = v end)
-createToggle(v2, "Radar 🌈", function(v) settings.espRainbow = v end)
+createToggle(v2, "ESP Arcoíris", function(v) settings.espRainbow = v end)
 createSlider(v2, "Distancia máxima", settings.maxDistance, 100, 5000, function(v) settings.maxDistance = v end)
 
+local v3 = createCard(pages["visuals"], "🌈 Tu personaje · Neon Wire", 150)
+local tNeon
+tNeon = createToggle(v3, "Modo térmico (tu personaje)", function(v)
+    settings.neonSelf = v
+    if v then
+        applyNeon()
+        notify("Visuals", "Neon Wire activado en tu personaje.")
+    else
+        clearNeon()
+        notify("Visuals", "Neon Wire desactivado.")
+    end
+end, "neon")
+createToggle(v3, "Color arcoíris 🌈", function(v) settings.neonSelfRainbow = v end, nil, true)
+createSlider(v3, "Transparencia relleno", settings.neonFill * 100, 0, 100, function(v)
+    settings.neonFill = v / 100
+    updateNeonFill()
+end)
+
 -- MOVEMENT
-local m1 = createCard(pages["movement"], "✈️ Vuelo & Clip", 150)
+local m1 = createCard(pages["movement"], "✈️ Vuelo & Noclip", 150)
 local tFly
-tFly = createToggle(m1, "Vuelo ⚠️", function(v)
+tFly = createToggle(m1, "Fly", function(v)
     if v and ghostBlock() then tFly.Set(false) return end
     settings.flyEnabled = v
 end, "fly")
 table.insert(riskyToggles, tFly)
 createSlider(m1, "Velocidad de vuelo", settings.flySpeed, 10, 200, function(v) settings.flySpeed = v end)
 local tNoclip
-tNoclip = createToggle(m1, "Clip", function(v)
+tNoclip = createToggle(m1, "Noclip", function(v)
     if v and ghostBlock() then tNoclip.Set(false) return end
     settings.noclipEnabled = v
 end, "noclip")
@@ -775,27 +904,27 @@ table.insert(riskyToggles, tNoclip)
 
 local m2 = createCard(pages["movement"], "🏃 Velocidad & Salto", 240)
 local tSpeed
-tSpeed = createToggle(m2, "Rápido ⚠️", function(v)
+tSpeed = createToggle(m2, "Custom Speed", function(v)
     if v and ghostBlock() then tSpeed.Set(false) return end
     settings.speedEnabled = v if not v then local h = myHum() if h then h.WalkSpeed = DEFAULT_SPEED end end
 end, "speed")
 table.insert(riskyToggles, tSpeed)
-createSlider(m2, "Velocidad", settings.customSpeed, 16, 150, function(v) settings.customSpeed = v end)
+createSlider(m2, "Speed", settings.customSpeed, 16, 150, function(v) settings.customSpeed = v end)
 local tJump
-tJump = createToggle(m2, "Salto", function(v)
+tJump = createToggle(m2, "Super Jump", function(v)
     if v and ghostBlock() then tJump.Set(false) return end
     settings.jumpEnabled = v if not v then local h = myHum() if h then h.JumpPower = DEFAULT_JUMP end end
 end, "jump")
 table.insert(riskyToggles, tJump)
-createSlider(m2, "Potencia", settings.customJump, 50, 350, function(v) settings.customJump = v end)
+createSlider(m2, "Jump Power", settings.customJump, 50, 350, function(v) settings.customJump = v end)
 local tBhop
-tBhop = createToggle(m2, "Hop", function(v)
+tBhop = createToggle(m2, "Bunny Hop", function(v)
     if v and ghostBlock() then tBhop.Set(false) return end
     settings.bhopEnabled = v
 end)
 table.insert(riskyToggles, tBhop)
 local tInfJump
-tInfJump = createToggle(m2, "Salto ♾️", function(v)
+tInfJump = createToggle(m2, "Salto infinito ♾️", function(v)
     if v and ghostBlock() then tInfJump.Set(false) return end
     settings.infJumpEnabled = v
 end)
@@ -803,32 +932,32 @@ table.insert(riskyToggles, tInfJump)
 
 local m3 = createCard(pages["movement"], "🌀 Extra", 190)
 local tSpin
-tSpin = createToggle(m3, "Spin ⚠️", function(v)
+tSpin = createToggle(m3, "Spinbot", function(v)
     if v and ghostBlock() then tSpin.Set(false) return end
     settings.spinEnabled = v
 end, "spinbot")
 table.insert(riskyToggles, tSpin)
 createSlider(m3, "Velocidad spin", settings.spinSpeed, 5, 200, function(v) settings.spinSpeed = v end)
 local tJerk
-tJerk = createToggle(m3, "Jerk ⚠️", function(v)
+tJerk = createToggle(m3, "Jerk anti-aim ⚠️", function(v)
     if v and ghostBlock() then tJerk.Set(false) return end
     settings.jerkEnabled = v
 end)
 table.insert(riskyToggles, tJerk)
-createSlider(m3, "Fuerza", settings.jerkPower, 1, 10, function(v) settings.jerkPower = v end)
+createSlider(m3, "Fuerza Jerk", settings.jerkPower, 1, 10, function(v) settings.jerkPower = v end)
 local tCtrl
-tCtrl = createToggle(m3, "Click TP 🖱️", function(v)
+tCtrl = createToggle(m3, "Ctrl + Click TP 🖱️", function(v)
     if v and ghostBlock() then tCtrl.Set(false) return end
     settings.ctrlClickTpEnabled = v
 end)
 table.insert(riskyToggles, tCtrl)
-createToggle(m3, "AntiCaída", function(v) settings.antiVoid = v end)
+createToggle(m3, "Anti-Void", function(v) settings.antiVoid = v end)
 createSlider(m3, "Gravedad", 196, 0, 400, function(v)
     if settings.ghostMode then pcall(function() workspace.Gravity = 196.2 end) ghostBlock() return end
     settings.gravity = v pcall(function() workspace.Gravity = v end)
 end)
 local tTap
-tTap = createToggle(m3, "Toque TP", function(v)
+tTap = createToggle(m3, "TP Táctil", function(v)
     if v and ghostBlock() then tTap.Set(false) return end
     settings.tapTp = v
 end)
@@ -850,7 +979,7 @@ local function restoreFreecam()
         freecamPrev = nil
     end
 end
-createToggle(m3, "Cam", function(v)
+createToggle(m3, "Freecam", function(v)
     settings.freecam = v
     if not v then restoreFreecam() end
 end)
@@ -879,7 +1008,7 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 -- TELEPORT
-local t1 = createCard(pages["teleport"], "📍 Viajes", 380)
+local t1 = createCard(pages["teleport"], "📍 Teleport", 380)
 local searchBox = Instance.new("TextBox")
 searchBox.Size = UDim2.new(1, 0, 0, 30) searchBox.BackgroundColor3 = COLOR_CARD2
 searchBox.Font = FONT_MAIN searchBox.TextSize = 12 searchBox.TextColor3 = COLOR_TEXT
@@ -919,11 +1048,11 @@ refreshPlayers()
 local btnRow = Instance.new("Frame") btnRow.Size = UDim2.new(1, 0, 0, 34) btnRow.BackgroundTransparency = 1 btnRow.Parent = t1
 local tpTweenBtn = Instance.new("TextButton")
 tpTweenBtn.Size = UDim2.new(0.48, 0, 1, 0) tpTweenBtn.BackgroundColor3 = Accent() tpTweenBtn.Font = FONT_BOLD tpTweenBtn.TextSize = 11
-tpTweenBtn.TextColor3 = Color3.fromRGB(8,8,12) tpTweenBtn.Text = "✨ TP SUAVE" tpTweenBtn.Parent = btnRow corner(tpTweenBtn, 8) TagAccent(tpTweenBtn)
+tpTweenBtn.TextColor3 = Color3.fromRGB(8,8,12) tpTweenBtn.Text = discreetText("✨ TP SUAVE") tpTweenBtn.Parent = btnRow corner(tpTweenBtn, 8) TagAccent(tpTweenBtn)
 local tpFastBtn = Instance.new("TextButton")
 tpFastBtn.Size = UDim2.new(0.48, 0, 1, 0) tpFastBtn.Position = UDim2.new(0.52, 0, 0, 0)
 tpFastBtn.BackgroundColor3 = COLOR_CARD2 tpFastBtn.Font = FONT_BOLD tpFastBtn.TextSize = 11
-tpFastBtn.TextColor3 = COLOR_TEXT tpFastBtn.Text = "⚡ TP INSTANT" tpFastBtn.Parent = btnRow corner(tpFastBtn, 8)
+tpFastBtn.TextColor3 = COLOR_TEXT tpFastBtn.Text = discreetText("⚡ TP INSTANT") tpFastBtn.Parent = btnRow corner(tpFastBtn, 8)
 tpTweenBtn.MouseButton1Click:Connect(function()
     if ghostBlock() then return end
     local tp = settings.selectedTpPlayer local mr, tr = myRoot(), targetRootOf(tp)
@@ -980,7 +1109,7 @@ end, false)
 -- TROLL
 local tr1 = createCard(pages["troll"], "🤡 Seguir & Orbitar", 230)
 local tTrack
-tTrack = createToggle(tr1, "Track", function(v)
+tTrack = createToggle(tr1, "Tracker", function(v)
     if v and ghostBlock() then tTrack.Set(false) return end
     settings.trollTrackEnabled = v
     if v then settings.trollOrbitEnabled = false settings.flingEnabled = false settings.headSitEnabled = false end
@@ -999,7 +1128,7 @@ createSlider(tr1, "Radio órbita", settings.orbitRadius, 3, 20, function(v) sett
 
 local tr2 = createCard(pages["troll"], "😈 Molestar", 190)
 local tFling
-tFling = createToggle(tr2, "Push", function(v)
+tFling = createToggle(tr2, "Fling", function(v)
     if v and ghostBlock() then tFling.Set(false) return end
     settings.flingEnabled = v
     if v then settings.trollTrackEnabled = false settings.trollOrbitEnabled = false end
@@ -1027,19 +1156,19 @@ end, false)
 -- WEAPON
 local w1 = createCard(pages["weapon"], "🔫 Armas", 190)
 local tAmmo
-tAmmo = createToggle(w1, "Munición ♾️", function(v)
+tAmmo = createToggle(w1, "Munición infinita ♾️", function(v)
     if v and ghostBlock() then tAmmo.Set(false) return end
     settings.ammoEnabled = v
 end)
 table.insert(riskyToggles, tAmmo)
 local tRapid
-tRapid = createToggle(w1, "Rapid", function(v)
+tRapid = createToggle(w1, "Rapid Fire", function(v)
     if v and ghostBlock() then tRapid.Set(false) return end
     settings.rapidFire = v
 end)
 table.insert(riskyToggles, tRapid)
 local tMagic
-tMagic = createToggle(w1, "Magia ⚠️", function(v)
+tMagic = createToggle(w1, "Magic Bullets ⚠️", function(v)
     if v and ghostBlock() then tMagic.Set(false) return end
     settings.magicBulletsEnabled = v
     settings.magicNotified = false
@@ -1058,7 +1187,7 @@ createButton(w1, "🔍 Ver arma · F9", function()
     local tp = settings.selectedTpPlayer
     if tp and tp.Character then
         for _, t in ipairs(tp.Character:GetChildren()) do
-            if t:IsA("Tool") then dprint("[ZVOLT] " .. tp.Name .. " tiene: " .. t.Name) end
+            if t:IsA("Tool") then dprint("[sys] " .. tp.Name .. " tiene: " .. t.Name) end
         end
         notify("Weapon", "Revisa la consola (F9).")
     end
@@ -1066,7 +1195,7 @@ end, false)
 
 -- WORLD
 local wo1 = createCard(pages["world"], "🌍 Iluminación & Mapa", 190)
-createToggle(wo1, "Brillo 💡", function(v)
+createToggle(wo1, "Fullbright 💡", function(v)
     settings.fullbright = v
     if v then
         Lighting.Brightness = 2 Lighting.ClockTime = 14 Lighting.FogEnd = 100000
@@ -1087,13 +1216,13 @@ end, false)
 createSlider(wo1, "Hora del día", 14, 0, 24, function(v) Lighting.ClockTime = v end)
 
 local wo2 = createCard(pages["world"], "⚡ Rendimiento", 150)
-createToggle(wo2, "AntiAFK ☕", function(v) settings.antiAfk = v end)
+createToggle(wo2, "Anti-AFK ☕", function(v) settings.antiAfk = v end)
 createToggle(wo2, "Sin sombras", function(v)
     settings.noShadows = v
     if v then Lighting.GlobalShadows = false
     else Lighting.GlobalShadows = (origLighting.GlobalShadows == nil) and true or origLighting.GlobalShadows end
 end)
-createButton(wo2, "🚀 FPS", function()
+createButton(wo2, "🚀 FPS Boost", function()
     if settings.fpsBoosted then notify("World", "Ya está aplicado.") return end
     settings.fpsBoosted = true
     Lighting.GlobalShadows = false Lighting.FogEnd = 9e9
@@ -1125,7 +1254,7 @@ local function applyGhostOff()
 end
 local cfGhost = createCard(pages["config"], "👻 Fantasma", 90)
 local tGhost
-tGhost = createToggle(cfGhost, "FANTASMA", function(v)
+tGhost = createToggle(cfGhost, "MODO FANTASMA", function(v)
     settings.ghostMode = v
     if v then applyGhostOff() notify("Fantasma", "Solo queda lo invisible al servidor: ESP + aimbot camara + luz.") end
 end)
@@ -1149,7 +1278,7 @@ for name, th in pairs(THEMES) do
         notify("Tema", "Tema " .. name .. " activado ✨")
     end)
 end
-createToggle(cf1, "Radar color", function(v) settings.espRainbow = v end)
+createToggle(cf1, "Color ESP", function(v) settings.espRainbow = v end)
 createButton(cf1, "🔄 Resetear todo", function()
     settings.ghostMode = false
     pcall(function() tGhost.Set(false) end)
@@ -1163,6 +1292,7 @@ end, false)
 
 local cf2 = createCard(pages["config"], "⌨️ Keybinds", 330)
 local function keyRow(parent, labelName, bindKey)
+    do local ok, nt = pcall(discreetText, labelName) if ok and nt ~= "" then labelName = nt end end
     local row = Instance.new("Frame") row.Size = UDim2.new(1, 0, 0, 30) row.BackgroundTransparency = 1 row.Parent = parent
     local lbl = Instance.new("TextLabel")
     lbl.Size = UDim2.new(0, 180, 1, 0) lbl.BackgroundTransparency = 1
@@ -1182,8 +1312,8 @@ local function keyRow(parent, labelName, bindKey)
         end
     end)
 end
-keyRow(cf2, "Aim", "aimbot") keyRow(cf2, "Radar", "esp") keyRow(cf2, "Clip", "noclip")
-keyRow(cf2, "Vuelo", "fly") keyRow(cf2, "Hit", "hitbox") keyRow(cf2, "Spin", "spinbot")
+keyRow(cf2, "Aimbot", "aimbot") keyRow(cf2, "ESP", "esp") keyRow(cf2, "Noclip", "noclip")
+keyRow(cf2, "Fly", "fly") keyRow(cf2, "Hitbox", "hitbox") keyRow(cf2, "Spinbot", "spinbot")
 createDropdown(cf2, "Tecla abrir/cerrar UI", {"RightShift", "Insert", "P", "L"}, "RightShift", function(v)
     settings.uiToggleKey = Enum.KeyCode[v]
 end)
@@ -1198,7 +1328,7 @@ createButton(cf3, "🔁 Rejoin", function()
         notify("Rejoin", "Reintentando con teleport normal...")
     end
 end, false)
-createButton(cf3, "🎲 Servidor", function()
+createButton(cf3, "🎲 Server Hop", function()
     pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, localPlayer) end)
     notify("Cuenta", "Buscando otro servidor...")
 end, false)
@@ -1212,10 +1342,11 @@ createButton(cf3, "📋 Copiar JobId", function()
     end
     dprint("JOBID:", j)
 end, false)
-createButton(cf3, "🗑️ Cerrar", function()
+createButton(cf3, "🗑️ Destruir GUI", function()
+    pcall(clearNeon)
     restoreDefaults() restoreLighting()
     pcall(function() workspace.Gravity = 196.2 end)
-    pcall(function() RunService:UnbindFromRenderStep("ZV_Aimbot") end)
+    pcall(function() RunService:UnbindFromRenderStep("ZV_Cam") end)
     pcall(restoreCamType) pcall(restoreFreecam)
     pcall(function() camera.CameraSubject = myHum() camera.FieldOfView = 70 end) gui:Destroy()
 end, false)
@@ -1224,7 +1355,7 @@ end, false)
 local floatBtn = Instance.new("TextButton")
 floatBtn.Size = UDim2.new(0, 96, 0, 44) floatBtn.Position = UDim2.new(0, 30, 0, 120)
 floatBtn.BackgroundColor3 = COLOR_CARD floatBtn.Font = FONT_TITLE floatBtn.TextSize = 14
-floatBtn.TextColor3 = Color3.fromRGB(255,255,255) floatBtn.Text = "ZV" floatBtn.Parent = gui corner(floatBtn, 12)
+floatBtn.TextColor3 = Color3.fromRGB(255,255,255) floatBtn.Text = "ZVOLT" floatBtn.Parent = gui corner(floatBtn, 12)
 local floatGrad = Instance.new("UIGradient")
 floatGrad.Color = ColorSequence.new{ColorSequenceKeypoint.new(0, THEMES.Cyan.main), ColorSequenceKeypoint.new(1, THEMES.Cyan.second)}
 floatGrad.Parent = floatBtn
@@ -1285,8 +1416,6 @@ local flyDownBtn = flyTouchBtn("▼", UDim2.new(1, -164, 0.5, 0))
 aimBtn.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then aimingMobile = true aimBtn.BackgroundColor3 = Accent() aimBtn.TextColor3 = Color3.fromRGB(0,0,0) end end)
 aimBtn.InputEnded:Connect(function(i) aimingMobile = false aimBtn.BackgroundColor3 = COLOR_CARD aimBtn.TextColor3 = Accent() end)
 
-applyDiscreet()
-
 --// Inputs globales
 local aimingPC = false
 local isAimingRightClick = false
@@ -1321,7 +1450,7 @@ end)
 -- anti afk
 Players.LocalPlayer.Idled:Connect(function()
     if dead then return end
-    if settings.antiAfk then VirtualUser:CaptureController() VirtualUser:ClickButton2(Vector2.new()) end
+    if settings.antiAfk then pcall(function() game:GetService("VirtualUser"):CaptureController() game:GetService("VirtualUser"):ClickButton2(Vector2.new()) end) end
 end)
 
 --// ESP moderno (Barra de vida + Box + Tracer + Nombre)
@@ -1343,6 +1472,8 @@ local function clearESP(plr)
     local o = espData[plr]
     if o then
         safeDestroy(o.hl) safeDestroy(o.bb) safeDestroy(o.line) safeDestroy(o.box)
+        if o.sk then for _, f in ipairs(o.sk) do safeDestroy(f) end end
+        if o.skj then for _, f in ipairs(o.skj) do safeDestroy(f) end end
         espData[plr] = nil
     end
     -- no tocamos espCharOf aquí a propósito en el loop por frame;
@@ -1352,20 +1483,61 @@ local function espColor()
     if settings.espRainbow then return Color3.fromHSV(tick() % 5 / 5, 1, 1) end
     return Accent()
 end
+--// ESP esqueleto sutil (R15 + fallback R6). Sin Highlight (muy fogoso).
+local SK_R15 = {
+    {"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
+    {"UpperTorso","UpperArmLeft"},{"UpperArmLeft","LowerArmLeft"},{"LowerArmLeft","HandLeft"},
+    {"UpperTorso","UpperArmRight"},{"UpperArmRight","LowerArmRight"},{"LowerArmRight","HandRight"},
+    {"LowerTorso","UpperLegLeft"},{"UpperLegLeft","LowerLegLeft"},{"LowerLegLeft","FootLeft"},
+    {"LowerTorso","UpperLegRight"},{"UpperLegRight","LowerLegRight"},{"LowerLegRight","FootRight"},
+}
+local SK_R6 = {
+    {"Head","Torso"},{"Torso","Left Arm"},{"Torso","Right Arm"},{"Torso","Left Leg"},{"Torso","Right Leg"},
+}
+local function skSeg(objs, i)
+    local f = objs.sk[i]
+    if not f then
+        f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5) f.BorderSizePixel = 0
+        f.BackgroundColor3 = Accent() f.Visible = false f.Parent = gui
+        objs.sk[i] = f
+    end
+    return f
+end
+local function drawSeg(f, ax, ay, bx, by, col)
+    local dx, dy = bx - ax, by - ay
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len < 1 then f.Visible = false return end
+    f.Size = UDim2.new(0, 1, 0, len)
+    f.Position = UDim2.new(0, (ax + bx) / 2, 0, (ay + by) / 2)
+    f.Rotation = math.deg(math.atan2(dy, dx)) - 90
+    f.BackgroundColor3 = col f.BackgroundTransparency = 0.1 f.Visible = true
+end
+local function skDot(objs, i)
+    objs.skj = objs.skj or {}
+    local f = objs.skj[i]
+    if not f then
+        f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5) f.BorderSizePixel = 0
+        f.Size = UDim2.new(0, 3, 0, 3)
+        f.BackgroundColor3 = Accent() f.Visible = false f.Parent = gui
+        corner(f, 999)
+        objs.skj[i] = f
+    end
+    return f
+end
+local function hideSk(objs)
+    if objs.sk then for _, f in ipairs(objs.sk) do f.Visible = false end end
+    if objs.skj then for _, f in ipairs(objs.skj) do f.Visible = false end end
+end
 local function buildESP(plr, char)
     clearESP(plr)
     local objs = {}
-    if settings.espChams then
-        local hl = Instance.new("Highlight")
-        hl.Adornee = char hl.FillTransparency = 0.7 hl.OutlineTransparency = 0
-        hl.FillColor = espColor() hl.OutlineColor = espColor()
-        hl.DepthMode = (settings.espXray ~= false) and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
-        hl:SetAttribute("ZV2", true)
-        hl.Parent = char objs.hl = hl
-    end
+    objs.sk = {} objs.skj = {}
     local bb = Instance.new("BillboardGui")
-    bb.Size = UDim2.new(0, 170, 0, 46) bb.StudsOffset = UDim2.new(0, 2.8, 0) bb.AlwaysOnTop = true
+    bb.Size = UDim2.new(0, 170, 0, 46) bb.StudsOffset = Vector3.new(0, 2.8, 0) bb.AlwaysOnTop = true
     bb:SetAttribute("ZV2", true)
+    bb.Adornee = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
     bb.Parent = char
     local name = Instance.new("TextLabel")
     name.Size = UDim2.new(1, 0, 0, 16) name.BackgroundTransparency = 1
@@ -1397,11 +1569,10 @@ local function updateESP(plr)
     local hum = char:FindFirstChildOfClass("Humanoid")
     local lr = myRoot()
     if not lr then return end
-    if not hum and not settings.aimBrute then return end
     local dist = math.floor((lr.Position - root.Position).Magnitude)
     if dist > settings.maxDistance or (hum and hum.Health <= 0) then
         objs.bb.Enabled = false objs.line.Visible = false objs.box.Visible = false
-        if objs.hl then objs.hl.Enabled = false end
+        hideSk(objs)
         return
     end
     local col = espColor()
@@ -1410,10 +1581,6 @@ local function updateESP(plr)
         col = Color3.fromRGB(90, 255, 130)
     end
     objs.bb.Enabled = true
-    if objs.hl then
-        objs.hl.Enabled = true
-        objs.hl.DepthMode = (settings.espXray ~= false) and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
-    end
     -- nombre + dist
     local txt = ""
     if settings.espNames then txt = plr.DisplayName .. " " end
@@ -1434,8 +1601,7 @@ local function updateESP(plr)
         objs.tool.Visible = t ~= nil
         if t then objs.tool.Text = "🔫 " .. t.Name end
     else objs.tool.Visible = false end
-    if objs.hl then objs.hl.FillColor = col end
-    -- tracer
+    -- tracer sutil
     if settings.espTracer then
         local sp, on = camera:WorldToViewportPoint(root.Position)
         if on then
@@ -1445,25 +1611,95 @@ local function updateESP(plr)
             else startV = UserInputService:GetMouseLocation() end
             local endV = Vector2.new(sp.X, sp.Y)
             local d = (endV - startV).Magnitude
-            objs.line.Size = UDim2.new(0, 1.5, 0, d)
+            objs.line.Size = UDim2.new(0, 1.25, 0, d)
             objs.line.Position = UDim2.new(0, (startV.X + endV.X) / 2, 0, (startV.Y + endV.Y) / 2)
             objs.line.Rotation = math.deg(math.atan2(endV.Y - startV.Y, endV.X - startV.X)) - 90
             objs.line.BackgroundColor3 = col objs.line.Visible = true
         else objs.line.Visible = false end
     else objs.line.Visible = false end
-    -- box
+    -- box 2D (con fallback si no hay Head)
     if settings.espBox then
         local head = char:FindFirstChild("Head")
         local _, on = camera:WorldToViewportPoint(root.Position)
-        if on and head then
-            local hp = camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.6, 0))
-            local lp = camera:WorldToViewportPoint(root.Position - Vector3.new(0, 3, 0))
+        if on then
+            local top3d = head and (head.Position + Vector3.new(0, 0.6, 0)) or (root.Position + Vector3.new(0, 2.5, 0))
+            local bot3d = root.Position - Vector3.new(0, 3, 0)
+            local hp = camera:WorldToViewportPoint(top3d)
+            local lp = camera:WorldToViewportPoint(bot3d)
             local h = math.abs(hp.Y - lp.Y) local w = h * 0.62
-            objs.box.Size = UDim2.new(0, w, 0, h)
-            objs.box.Position = UDim2.new(0, hp.X - w / 2, 0, hp.Y)
-            objs.box.Visible = true objs.boxStroke.Color = col
+            if h > 4 then
+                objs.box.Size = UDim2.new(0, w, 0, h)
+                objs.box.Position = UDim2.new(0, hp.X - w / 2, 0, hp.Y)
+                objs.box.Visible = true objs.boxStroke.Color = col
+            else objs.box.Visible = false end
         else objs.box.Visible = false end
     else objs.box.Visible = false end
+    -- esqueleto sutil (huesos finos + puntos en articulaciones)
+    if settings.skeleton then
+        local pm = {}
+        for _, c in ipairs(char:GetChildren()) do
+            if c:IsA("BasePart") then pm[c.Name] = c end
+        end
+        local segs, dots = {}, {}
+        local function dotP(p)
+            for _, q in ipairs(dots) do
+                if (q - p).Magnitude < 0.05 then return end
+            end
+            if #dots < 16 then dots[#dots + 1] = p end
+        end
+        if pm["UpperTorso"] then
+            for _, s in ipairs(SK_R15) do
+                local a, b = pm[s[1]], pm[s[2]]
+                if a and b then
+                    segs[#segs + 1] = {a.Position, b.Position}
+                    dotP(a.Position) dotP(b.Position)
+                end
+            end
+        else
+            -- R6: monigote desde el torso (hombros/cadera/nuca calculados)
+            local torso, head = pm["Torso"], pm["Head"]
+            if torso then
+                local cf = torso.CFrame
+                local up, rt = cf.UpVector, cf.RightVector
+                local sx, sy = torso.Size.X / 2, torso.Size.Y / 2
+                local neck = torso.Position + up * sy
+                local hipC = torso.Position - up * sy
+                local shL = torso.Position - rt * sx + up * (sy * 0.6)
+                local shR = torso.Position + rt * sx + up * (sy * 0.6)
+                if head then segs[#segs + 1] = {head.Position, neck} dotP(head.Position) end
+                dotP(neck) dotP(hipC) dotP(shL) dotP(shR)
+                local limbs = {{"Left Arm", shL}, {"Right Arm", shR}, {"Left Leg", hipC}, {"Right Leg", hipC}}
+                for _, L in ipairs(limbs) do
+                    local p = pm[L[1]]
+                    if p then segs[#segs + 1] = {L[2], p.Position} dotP(p.Position) end
+                end
+            elseif head then
+                dotP(head.Position)
+            end
+        end
+        local si = 0
+        for _, s in ipairs(segs) do
+            local sa, ona = camera:WorldToViewportPoint(s[1])
+            local sb, onb = camera:WorldToViewportPoint(s[2])
+            si = si + 1
+            local f = skSeg(objs, si)
+            if ona and onb then
+                drawSeg(f, sa.X, sa.Y, sb.X, sb.Y, col)
+            else f.Visible = false end
+        end
+        for i = si + 1, #objs.sk do objs.sk[i].Visible = false end
+        local di = 0
+        for _, p in ipairs(dots) do
+            local sp, on = camera:WorldToViewportPoint(p)
+            di = di + 1
+            local d = skDot(objs, di)
+            if on then
+                d.Position = UDim2.new(0, sp.X, 0, sp.Y)
+                d.BackgroundColor3 = col d.Visible = true
+            else d.Visible = false end
+        end
+        for i = di + 1, #(objs.skj or {}) do objs.skj[i].Visible = false end
+    else hideSk(objs) end
 end
 Players.PlayerRemoving:Connect(function(plr) if not dead then clearESP(plr) espCharOf[plr] = nil end end)
 
@@ -1579,7 +1815,7 @@ end
 pcall(function() RunService:UnbindFromRenderStep("ZV_Aimbot") end)
 pcall(function()
     -- prioridad Last (2000): corre DESPUÉS de cualquier cámara del juego, justo antes del render
-    RunService:BindToRenderStep("ZV_Aimbot", Enum.RenderPriority.Last.Value, function() reapplyAim() end)
+    RunService:BindToRenderStep("ZV_Cam", Enum.RenderPriority.Last.Value, function() reapplyAim() end)
 end)
 
 --// Loops principales
@@ -1587,6 +1823,8 @@ local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardE
 local aimDeepLast = 0
 -- (lastAimPart vive arriba junto a orbitAngle; magic, V1 y reapply usan la misma variable)
 local espFrame, noclipLast, fbLastRefresh = 0, 0, 0 -- acumuladores de rendimiento
+local espDiagLast = 0 -- throttle del diagnóstico ESP en pantalla
+local espErr = nil -- último error de updateESP (el pcall lo tragaba en silencio)
 RunService.RenderStepped:Connect(function(dt)
     if dead then return end
     -- La cámara puede ser REEMPLAZADA por el juego (rondas/respawns). Si usamos la vieja,
@@ -1616,9 +1854,41 @@ RunService.RenderStepped:Connect(function(dt)
     espFrame = espFrame + 1
     if settings.espEnabled then
         for i, p in ipairs(Players:GetPlayers()) do
-            if p ~= localPlayer and (i + espFrame) % 2 == 0 then pcall(updateESP, p) end
+            if p ~= localPlayer and (i + espFrame) % 2 == 0 then
+                local okE, errE = pcall(updateESP, p)
+                if not okE and not espErr then espErr = errE end
+            end
+        end
+        -- diagnóstico en vivo: embudo del ESP (jugadores -> con root -> cerca)
+        local nowE = tick()
+        if nowE - espDiagLast > 0.5 then
+            espDiagLast = nowE
+            if espErr then
+                espStatus.Text = "ESP err: " .. tostring(espErr):sub(1, 90)
+                espStatus.TextColor3 = Color3.fromRGB(255, 110, 120)
+                espErr = nil
+            else
+            local eTot, eRoot, eNear = 0, 0, 0
+            local lrE = myRoot()
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= localPlayer then
+                    eTot = eTot + 1
+                    local ch = p.Character
+                    local rt = ch and ch:FindFirstChild("HumanoidRootPart")
+                    if rt then
+                        eRoot = eRoot + 1
+                        if lrE and (lrE.Position - rt.Position).Magnitude <= settings.maxDistance then
+                            eNear = eNear + 1
+                        end
+                    end
+                end
+            end
+            espStatus.Text = string.format("ESP: %d cerca (%d con root de %d juga)", eNear, eRoot, eTot)
+            espStatus.TextColor3 = (eNear > 0) and Color3.fromRGB(80, 255, 130) or Color3.fromRGB(255, 200, 80)
+            end
         end
     else
+        espStatus.Text = ""
         for p, _ in pairs(espData) do clearESP(p) end
     end
     -- Aimbot estilo V1: RenderStepped plano, sin filtros extra. Fórmula del original que sí funciona.
@@ -1682,7 +1952,7 @@ RunService.RenderStepped:Connect(function(dt)
                 end
             end
             if bestPartV1 then
-                aimStatus.Text = discreetText("AIM: LOCK " .. tostring(bestNameV1))
+                aimStatus.Text = discreetText("AIM: LOCK ") .. tostring(bestNameV1)
                 aimStatus.TextColor3 = Color3.fromRGB(80, 255, 130)
                 lastAimPart = bestPartV1
                 -- zona muerta: si ya estás encima del objetivo no toca la cámara (tu mouse manda)
@@ -1716,7 +1986,7 @@ RunService.RenderStepped:Connect(function(dt)
                                 if lr2 then dist = math.floor((lr2.Position - anchor.Position).Magnitude) end
                             end
                             shown = shown + 1
-                            dprint(string.format("[ZVOLT-DEEP] %s | hum=%s hp=%s head=%s hrp=%s | pant=%s(%s) dist=%s",
+                            dprint(string.format("[sys-deep] %s | hum=%s hp=%s head=%s hrp=%s | pant=%s(%s) dist=%s",
                                 tostring(label), hum and "SI" or "NO", hum and tostring(math.floor(hum.Health)) or "-",
                                 hd and "SI" or "NO", hrp and "SI" or "NO",
                                 tostring(scr), tostring(on), tostring(dist)))
@@ -1756,7 +2026,7 @@ RunService.RenderStepped:Connect(function(dt)
                 if nowD - diagF9Last > 4 then
                     diagF9Last = nowD
                     dprint(string.format(
-                        "[ZVOLT-DIAG] magic=%s tracked=%d acquired=%d trigger=%s shots=%d fov=%d",
+                        "[sys-diag] magic=%s tracked=%d acquired=%d trigger=%s shots=%d fov=%d",
                         tostring(settings.magicBulletsEnabled),
                         tracked, magicAcquired,
                         tostring(settings.triggerbot), triggerShots,
@@ -1832,8 +2102,13 @@ RunService.RenderStepped:Connect(function(dt)
     -- speed / jump / bhop (solo escribir si cambió el valor)
     local ch = myHum()
     if ch and not settings.ghostMode and not settings.trollTrackEnabled and not settings.trollOrbitEnabled then
-        local wantSpeed = settings.speedEnabled and settings.customSpeed or DEFAULT_SPEED
-        if ch.WalkSpeed ~= wantSpeed then ch.WalkSpeed = wantSpeed end
+        if settings.speedEnabled then
+            if ch.WalkSpeed ~= settings.customSpeed then ch.WalkSpeed = settings.customSpeed end
+        else
+            -- manos fuera: no se toca WalkSpeed; se adopta la del juego
+            -- (sprint/agacharse/rondas) para restaurar bien al salir
+            DEFAULT_SPEED = ch.WalkSpeed
+        end
         if settings.jumpEnabled and ch.JumpPower ~= settings.customJump then ch.JumpPower = settings.customJump ch.UseJumpPower = true end
         if settings.bhopEnabled and UserInputService:IsKeyDown(Enum.KeyCode.Space) then
             if ch.FloorMaterial ~= Enum.Material.Air then ch:ChangeState(Enum.HumanoidStateType.Jumping) end
@@ -1858,22 +2133,27 @@ RunService.Heartbeat:Connect(function(dt)
         h.PlatformStand = true
         local cf = camera.CFrame
         local mv = Vector3.zero
-        local md = h.MoveDirection -- funciona con joystick móvil ✅
-        if md.Magnitude > 0.1 then
-            local fwd = cf.LookVector * Vector3.new(1, 0, 1)
-            local rgt = cf.RightVector * Vector3.new(1, 0, 1)
-            if fwd.Magnitude > 0 then fwd = fwd.Unit else fwd = Vector3.zero end
-            if rgt.Magnitude > 0 then rgt = rgt.Unit else rgt = Vector3.zero end
-            mv = mv + (fwd * -md.Z) + (rgt * md.X)
-            -- joystick arriba = avanzar; si mira arriba/abajo también vuela vertical un poco
-            mv = mv + Vector3.new(0, (-md.Z) * cf.LookVector.Y * 0.8, 0)
+        if isTouch then
+            -- móvil: joystick (MoveDirection) + botones táctiles
+            local md = h.MoveDirection
+            if md.Magnitude > 0.1 then
+                local fwd = cf.LookVector * Vector3.new(1, 0, 1)
+                local rgt = cf.RightVector * Vector3.new(1, 0, 1)
+                if fwd.Magnitude > 0 then fwd = fwd.Unit else fwd = Vector3.zero end
+                if rgt.Magnitude > 0 then rgt = rgt.Unit else rgt = Vector3.zero end
+                mv = mv + (fwd * -md.Z) + (rgt * md.X)
+                -- joystick arriba = avanzar; si mira arriba/abajo también vuela vertical un poco
+                mv = mv + Vector3.new(0, (-md.Z) * cf.LookVector.Y * 0.8, 0)
+            end
+        else
+            -- PC: teclas (una sola vez; MoveDirection ya las incluye y duplicaba = diagonal)
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - cf.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then mv = mv - cf.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then mv = mv + cf.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0, 1, 0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0, 1, 0) end
         end
-        if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - cf.LookVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.A) then mv = mv - cf.RightVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.D) then mv = mv + cf.RightVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0, 1, 0) end
-        if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0, 1, 0) end
         if flyUpHeld then mv = mv + Vector3.new(0, 1, 0) end
         if flyDownHeld then mv = mv - Vector3.new(0, 1, 0) end
         if mv.Magnitude > 1 then mv = mv.Unit end
@@ -1886,19 +2166,20 @@ end)
 
 -- Loops lentos (ammo / rapid / fps-ping)
 task.spawn(function()
-    local frames, last, fps = 0, tick(), 60
+    local frames, last, fps, lastPing, pingCache = 0, tick(), 60, 0, "--"
     while true do
         if dead then break end
         frames = frames + 1
         local now = tick()
         if now - last >= 1 then
             fps = math.floor(frames / (now - last)) frames = 0 last = now
-            local ping = "--"
-            pcall(function()
-                local s = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValueString()
-                ping = s
-            end)
-            statsLabel.Text = "FPS: " .. fps .. " • PING: " .. tostring(ping)
+            if now - lastPing >= 5 then
+                lastPing = now
+                pcall(function()
+                    pingCache = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValueString()
+                end)
+            end
+            statsLabel.Text = "FPS: " .. fps .. " • PING: " .. tostring(pingCache)
         end
         -- infinite ammo + rapid fire (cada 0.25s para no laggear)
         if (settings.ammoEnabled or settings.rapidFire) and not settings.ghostMode then
@@ -2003,13 +2284,16 @@ task.spawn(function()
 end)
 
 -- respawn: limpiar estados
+captureDefaults()
 localPlayer.CharacterAdded:Connect(function()
     if dead then return end
+    captureDefaults()
     task.wait(0.5)
     table.clear(hitboxOriginals) currentAimTarget = nil orbitAngle = 0
     for p, _ in pairs(espData) do clearESP(p) end
     refreshPlayers()
     pcall(function() camera.CameraSubject = myHum() end)
+    if settings.neonSelf then task.spawn(function() task.wait(0.6) applyNeon() end) end
 end)
 
 --// Intro animada
@@ -2029,5 +2313,5 @@ mainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
 tween(mainFrame, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
     Size = UDim2.new(0, 740, 0, 500), Position = UDim2.new(0.5, -370, 0.5, -250)
 })
-notify("ZVOLT V2.41 NOSILENT", "Cargado. Usa cuenta alt. RightShift = ocultar.")
-dprint("[ZVOLT V2.41 NOSILENT] cargado OK - build sin silent")
+notify("ZVOLT V2.43", "Cargado. Usa cuenta alt. RightShift = ocultar.")
+dprint("[sys] cargado OK")
