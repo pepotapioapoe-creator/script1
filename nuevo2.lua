@@ -2036,9 +2036,9 @@ end)
 
 -- Fly (Heartbeat, compatible móvil con joystick)
 -- + Giro 360°: el personaje copia TODA la orientación de la cámara (pitch/roll incluidos).
--- + Vuelo con vehículos: sentado en un asiento, se mueve el ensamblaje del vehículo por
---   velocidad (el personaje va soldado al asiento, así el que vuela es el carro entero
---   y el personaje no se sale). Space no te eyecta del asiento mientras volás.
+-- + Vuelo con vehículos: sentado en un asiento se maneja el CARRO entero con otros controles:
+--   W/S adelante/atrás (según el carro), A/D gira el carro, Ctrl sube, Shift baja.
+--   El personaje va soldado al asiento (no se sale) y Space está bloqueado mientras volás.
 local flySeatGuard = false -- protege el asiento mientras volás sentado
 local function releaseSeatGuard()
     if flySeatGuard then
@@ -2056,38 +2056,14 @@ RunService.Heartbeat:Connect(function(dt)
     local trollActive = settings.trollTrackEnabled or settings.trollOrbitEnabled or settings.flingEnabled
     if settings.flyEnabled and not settings.ghostMode and not trollActive then
         local cf = camera.CFrame
-        local mv = Vector3.zero
         local seat = h.SeatPart
         local seated = (seat ~= nil and seat:IsA("BasePart")) and settings.flyWithVehicle
-        if isTouch then
-            -- móvil: joystick (MoveDirection) + botones táctiles
-            local md = h.MoveDirection
-            if md.Magnitude > 0.1 then
-                local fwd = cf.LookVector * Vector3.new(1, 0, 1)
-                local rgt = cf.RightVector * Vector3.new(1, 0, 1)
-                if fwd.Magnitude > 0 then fwd = fwd.Unit else fwd = Vector3.zero end
-                if rgt.Magnitude > 0 then rgt = rgt.Unit else rgt = Vector3.zero end
-                mv = mv + (fwd * -md.Z) + (rgt * md.X)
-                -- joystick arriba = avanzar; si mira arriba/abajo también vuela vertical un poco
-                mv = mv + Vector3.new(0, (-md.Z) * cf.LookVector.Y * 0.8, 0)
-            end
-        else
-            -- PC: teclas (una sola vez; MoveDirection ya las incluye y duplicaba = diagonal)
-            if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - cf.LookVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.A) then mv = mv - cf.RightVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.D) then mv = mv + cf.RightVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0, 1, 0) end
-            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0, 1, 0) end
-        end
-        if flyUpHeld then mv = mv + Vector3.new(0, 1, 0) end
-        if flyDownHeld then mv = mv - Vector3.new(0, 1, 0) end
-        if mv.Magnitude > 1 then mv = mv.Unit end
-
         if seated then
-            -- ===== VUELO CON VEHÍCULO =====
-            -- No se toca r.CFrame ni PlatformStand: el personaje va soldado al asiento.
-            -- Se maneja por velocidad el ensamblaje entero (carro + personaje juntos).
+            -- ===== VUELO CON VEHÍCULO — controles de manejo =====
+            -- W/S: adelante / atrás (según hacia dónde apunta el CARRO)
+            -- A/D: girar el carro (izquierda / derecha)
+            -- Ctrl: subir   |   Shift (izq): bajar   |   ▲▼ táctiles: subir / bajar
+            -- El personaje va soldado al asiento: vuela el carro entero.
             if not flySeatGuard then
                 flySeatGuard = true
                 pcall(function() h:SetStateEnabled(Enum.HumanoidStateType.Jumping, false) end)
@@ -2096,15 +2072,66 @@ RunService.Heartbeat:Connect(function(dt)
             pcall(function()
                 h.PlatformStand = false
                 local vroot = seat.AssemblyRootPart or seat
+                local fwd = vroot.CFrame.LookVector
+                local flat = Vector3.new(fwd.X, 0, fwd.Z)
+                if flat.Magnitude > 0.01 then flat = flat.Unit else flat = Vector3.new(0, 0, -1) end
+                local mv = Vector3.zero
+                local turn = 0 -- +1 gira izquierda, -1 gira derecha
+                if isTouch then
+                    local md = h.MoveDirection
+                    if md.Magnitude > 0.1 then
+                        mv = mv + (flat * -md.Z)
+                        turn = -md.X
+                    end
+                else
+                    if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + flat end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - flat end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.A) then turn = turn + 1 end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.D) then turn = turn - 1 end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then
+                        mv = mv + Vector3.new(0, 1, 0)
+                    end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0, 1, 0) end
+                end
+                if flyUpHeld then mv = mv + Vector3.new(0, 1, 0) end
+                if flyDownHeld then mv = mv - Vector3.new(0, 1, 0) end
+                if mv.Magnitude > 1 then mv = mv.Unit end
                 if mv.Magnitude > 0.01 then
                     vroot.AssemblyLinearVelocity = mv * settings.flySpeed
                 else
-                    vroot.AssemblyLinearVelocity = Vector3.zero -- hover: el carro queda flotando
+                    vroot.AssemblyLinearVelocity = Vector3.zero -- hover: queda flotando
                 end
-                vroot.AssemblyAngularVelocity = Vector3.zero
+                -- girar el carro sobre su eje vertical (A/D)
+                local turnRate = math.clamp(settings.flySpeed / 45, 1, 4)
+                vroot.AssemblyAngularVelocity = Vector3.new(0, turn * turnRate, 0)
             end)
         else
-            releaseSeatGuard()
+            -- ===== VUELO DEL PERSONAJE (controles normales) =====
+            local mv = Vector3.zero
+            if isTouch then
+                -- móvil: joystick (MoveDirection) + botones táctiles
+                local md = h.MoveDirection
+                if md.Magnitude > 0.1 then
+                    local fwd = cf.LookVector * Vector3.new(1, 0, 1)
+                    local rgt = cf.RightVector * Vector3.new(1, 0, 1)
+                    if fwd.Magnitude > 0 then fwd = fwd.Unit else fwd = Vector3.zero end
+                    if rgt.Magnitude > 0 then rgt = rgt.Unit else rgt = Vector3.zero end
+                    mv = mv + (fwd * -md.Z) + (rgt * md.X)
+                    -- joystick arriba = avanzar; si mira arriba/abajo también vuela vertical un poco
+                    mv = mv + Vector3.new(0, (-md.Z) * cf.LookVector.Y * 0.8, 0)
+                end
+            else
+                -- PC: teclas (una sola vez; MoveDirection ya las incluye y duplicaba = diagonal)
+                if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - cf.LookVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.A) then mv = mv - cf.RightVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.D) then mv = mv + cf.RightVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0, 1, 0) end
+                if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0, 1, 0) end
+            end
+            if flyUpHeld then mv = mv + Vector3.new(0, 1, 0) end
+            if flyDownHeld then mv = mv - Vector3.new(0, 1, 0) end
+            if mv.Magnitude > 1 then mv = mv.Unit end
             h.PlatformStand = true
             if settings.flyRotate360 then
                 -- Rotación completa: el personaje mira hacia donde mira la cámara,
