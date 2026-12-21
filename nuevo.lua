@@ -40,10 +40,8 @@ local settings = {
     espBox = true, espTracer = true, tracerOrigin = "Bottom", espChams = false, espTool = false,
     espRainbow = false, maxDistance = 1500, skeleton = true,
     espXray = true,
-    -- neon wire (tu personaje)
-    neonSelf = false, neonSelfRainbow = true, neonFill = 0.75,
     -- movement
-    flyEnabled = false, flySpeed = 60, noclipEnabled = false, speedEnabled = false, customSpeed = 32,
+    flyEnabled = false, flySpeed = 60, flyRotate360 = true, flyWithVehicle = true, noclipEnabled = false, speedEnabled = false, customSpeed = 32,
     jumpEnabled = false, customJump = 100, bhopEnabled = false, infJumpEnabled = false,
     spinEnabled = false, spinSpeed = 50, ctrlClickTpEnabled = false, gravity = 196.2, antiVoid = false,
     tapTp = false, freecam = false,
@@ -781,76 +779,6 @@ table.insert(riskyToggles, tHitbox)
 createSlider(c3, "Tamaño Hitbox", settings.hitboxSize, 2, 25, function(v) settings.hitboxSize = v end)
 -- (build sin silent: wallbang real solo existía vía silent, toggle eliminado)
 
---// NEON WIRE: tu propio personaje translúcido con contornos/wireframe de colores.
--- Solo afecta a TU personaje: no revela ni ventaja sobre otros jugadores.
-local neonParts = {}
-local neonHue = 0
-local function clearNeon()
-    for part, d in pairs(neonParts) do
-        pcall(function()
-            if d.hl then d.hl:Destroy() end
-            if d.wire then d.wire:Destroy() end
-            if part.Parent then part.Transparency = d.origTrans end
-        end)
-    end
-    table.clear(neonParts)
-end
-local function applyNeon(char)
-    char = char or localPlayer.Character
-    if not char then return end
-    clearNeon()
-    for _, p in ipairs(char:GetDescendants()) do
-        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
-            pcall(function()
-                local d = {origTrans = p.Transparency}
-                p.Transparency = settings.neonFill
-                local hl = Instance.new("Highlight")
-                hl.Name = "NeonGlow"
-                hl.FillColor = Color3.fromRGB(0, 255, 200)
-                hl.FillTransparency = settings.neonFill
-                hl.OutlineTransparency = 0
-                hl.Adornee = p
-                hl.Parent = p
-                d.hl = hl
-                local wire = Instance.new("BoxHandleAdornment")
-                wire.Name = "NeonWire"
-                wire.Adornee = p
-                wire.Size = p.Size
-                wire.Color3 = Color3.fromRGB(0, 255, 255)
-                wire.Transparency = 0
-                wire.Wireframe = true
-                wire.ZIndex = 2
-                wire.Parent = p
-                d.wire = wire
-                neonParts[p] = d
-            end)
-        end
-    end
-end
-local function updateNeonFill()
-    for p, d in pairs(neonParts) do
-        pcall(function()
-            if p.Parent then p.Transparency = settings.neonFill end
-            if d.hl and d.hl.Parent then d.hl.FillTransparency = settings.neonFill end
-        end)
-    end
-end
-RunService.RenderStepped:Connect(function(dt)
-    if dead then return end
-    if not settings.neonSelf or not next(neonParts) then return end
-    neonHue = (neonHue + dt * 0.3) % 1
-    local c = settings.neonSelfRainbow and Color3.fromHSV(neonHue, 1, 1) or Accent()
-    for _, d in pairs(neonParts) do
-        pcall(function()
-            if d.hl and d.hl.Parent then
-                d.hl.OutlineColor3 = c
-                d.hl.FillColor = c
-            end
-            if d.wire and d.wire.Parent then d.wire.Color3 = c end
-        end)
-    end
-end)
-
 -- VISUALS
 local v1 = createCard(pages["visuals"], "👁️ ESP", 280)
 createToggle(v1, "ESP", function(v) settings.espEnabled = v end, "esp")
@@ -868,24 +796,6 @@ createDropdown(v2, "Lineas", {"Bottom", "Center", "Mouse"}, "Bottom", function(v
 createToggle(v2, "ESP Arcoíris", function(v) settings.espRainbow = v end)
 createSlider(v2, "Distancia máxima", settings.maxDistance, 100, 5000, function(v) settings.maxDistance = v end)
 
-local v3 = createCard(pages["visuals"], "🌈 Tu personaje · Neon Wire", 150)
-local tNeon
-tNeon = createToggle(v3, "Modo térmico (tu personaje)", function(v)
-    settings.neonSelf = v
-    if v then
-        applyNeon()
-        notify("Visuals", "Neon Wire activado en tu personaje.")
-    else
-        clearNeon()
-        notify("Visuals", "Neon Wire desactivado.")
-    end
-end, "neon")
-createToggle(v3, "Color arcoíris 🌈", function(v) settings.neonSelfRainbow = v end, nil, true)
-createSlider(v3, "Transparencia relleno", settings.neonFill * 100, 0, 100, function(v)
-    settings.neonFill = v / 100
-    updateNeonFill()
-end)
-
 -- MOVEMENT
 local m1 = createCard(pages["movement"], "✈️ Vuelo & Noclip", 150)
 local tFly
@@ -895,6 +805,8 @@ tFly = createToggle(m1, "Fly", function(v)
 end, "fly")
 table.insert(riskyToggles, tFly)
 createSlider(m1, "Velocidad de vuelo", settings.flySpeed, 10, 200, function(v) settings.flySpeed = v end)
+createToggle(m1, "Giro 360° (mirar abajo)", function(v) settings.flyRotate360 = v end, nil, true)
+createToggle(m1, "Volar con vehículos", function(v) settings.flyWithVehicle = v end, nil, true)
 local tNoclip
 tNoclip = createToggle(m1, "Noclip", function(v)
     if v and ghostBlock() then tNoclip.Set(false) return end
@@ -1343,7 +1255,6 @@ createButton(cf3, "📋 Copiar JobId", function()
     dprint("JOBID:", j)
 end, false)
 createButton(cf3, "🗑️ Destruir GUI", function()
-    pcall(clearNeon)
     restoreDefaults() restoreLighting()
     pcall(function() workspace.Gravity = 196.2 end)
     pcall(function() RunService:UnbindFromRenderStep("ZV_Cam") end)
@@ -2124,15 +2035,30 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 -- Fly (Heartbeat, compatible móvil con joystick)
+-- + Giro 360°: el personaje copia TODA la orientación de la cámara (pitch/roll incluidos).
+-- + Vuelo con vehículos: sentado en un asiento, se mueve el ensamblaje del vehículo por
+--   velocidad (el personaje va soldado al asiento, así el que vuela es el carro entero
+--   y el personaje no se sale). Space no te eyecta del asiento mientras volás.
+local flySeatGuard = false -- protege el asiento mientras volás sentado
+local function releaseSeatGuard()
+    if flySeatGuard then
+        flySeatGuard = false
+        pcall(function()
+            local hh = myHum()
+            if hh then hh:SetStateEnabled(Enum.HumanoidStateType.Jumping, true) end
+        end)
+    end
+end
 RunService.Heartbeat:Connect(function(dt)
-    if dead then return end
+    if dead then releaseSeatGuard() return end
     local r = myRoot() local h = myHum()
-    if not r or not h then return end
+    if not r or not h then releaseSeatGuard() return end
     local trollActive = settings.trollTrackEnabled or settings.trollOrbitEnabled or settings.flingEnabled
     if settings.flyEnabled and not settings.ghostMode and not trollActive then
-        h.PlatformStand = true
         local cf = camera.CFrame
         local mv = Vector3.zero
+        local seat = h.SeatPart
+        local seated = (seat ~= nil and seat:IsA("BasePart")) and settings.flyWithVehicle
         if isTouch then
             -- móvil: joystick (MoveDirection) + botones táctiles
             local md = h.MoveDirection
@@ -2157,10 +2083,44 @@ RunService.Heartbeat:Connect(function(dt)
         if flyUpHeld then mv = mv + Vector3.new(0, 1, 0) end
         if flyDownHeld then mv = mv - Vector3.new(0, 1, 0) end
         if mv.Magnitude > 1 then mv = mv.Unit end
-        r.CFrame = r.CFrame + (mv * settings.flySpeed * dt)
-        r.Velocity = Vector3.zero r.AssemblyLinearVelocity = Vector3.zero r.RotVelocity = Vector3.zero
-    elseif not trollActive then
-        if h.PlatformStand and not settings.spectateEnabled then h.PlatformStand = false end
+
+        if seated then
+            -- ===== VUELO CON VEHÍCULO =====
+            -- No se toca r.CFrame ni PlatformStand: el personaje va soldado al asiento.
+            -- Se maneja por velocidad el ensamblaje entero (carro + personaje juntos).
+            if not flySeatGuard then
+                flySeatGuard = true
+                pcall(function() h:SetStateEnabled(Enum.HumanoidStateType.Jumping, false) end)
+            end
+            if h.Jump then h.Jump = false end -- Space no te saca del carro
+            pcall(function()
+                h.PlatformStand = false
+                local vroot = seat.AssemblyRootPart or seat
+                if mv.Magnitude > 0.01 then
+                    vroot.AssemblyLinearVelocity = mv * settings.flySpeed
+                else
+                    vroot.AssemblyLinearVelocity = Vector3.zero -- hover: el carro queda flotando
+                end
+                vroot.AssemblyAngularVelocity = Vector3.zero
+            end)
+        else
+            releaseSeatGuard()
+            h.PlatformStand = true
+            if settings.flyRotate360 then
+                -- Rotación completa: el personaje mira hacia donde mira la cámara,
+                -- incluido abajo/arriba y el roll (todos los ejes).
+                local look = cf.LookVector
+                if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) end
+                r.CFrame = CFrame.lookAt(r.Position, r.Position + look, cf.UpVector)
+            end
+            r.CFrame = r.CFrame + (mv * settings.flySpeed * dt)
+            r.Velocity = Vector3.zero r.AssemblyLinearVelocity = Vector3.zero r.RotVelocity = Vector3.zero
+        end
+    else
+        releaseSeatGuard()
+        if not trollActive then
+            if h.PlatformStand and not settings.spectateEnabled then h.PlatformStand = false end
+        end
     end
 end)
 
@@ -2293,7 +2253,6 @@ localPlayer.CharacterAdded:Connect(function()
     for p, _ in pairs(espData) do clearESP(p) end
     refreshPlayers()
     pcall(function() camera.CameraSubject = myHum() end)
-    if settings.neonSelf then task.spawn(function() task.wait(0.6) applyNeon() end) end
 end)
 
 --// Intro animada
