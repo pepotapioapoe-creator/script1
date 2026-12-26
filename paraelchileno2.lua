@@ -1,6 +1,6 @@
 --[[
-    ZVOLT MINI — TP + NOCLIP (edición celular)
-    ==========================================
+    ZVOLT MINI — TP + NOCLIP (edición celular / Delta)
+    ==================================================
     Solo lo que pediste, nada más:
       • 📍 TP al toque  → actívalo y TOCA el mapa: apareces ahí
                           (en celular con el dedo, en PC con click)
@@ -8,15 +8,31 @@
       • 👻 Noclip       → atraviesas paredes (al apagarlo restaura las colisiones)
 
     HUD: botón ⚡ flotante chiquito y arrastrable + un panel mini que se abre al lado.
-    Todo pensado para pantalla táctil: botones grandes, cero teclado.
+
+    COMPAT DELTA:
+      • Espera a que el juego cargue y a que exista LocalPlayer (Delta inyecta
+        a veces antes de tiempo y el script moría en silencio).
+      • Todo el arranque va protegido: si algo falla, se muestra el error en
+        pantalla en vez de morir callado.
+      • Parent de la GUI con fallback (PlayerGui → CoreGui).
 ]]
 
---// Servicios
+--// Servicios base
 local Players          = game:GetService("Players")
 local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService     = game:GetService("TweenService")
-local localPlayer      = Players.LocalPlayer
+
+--// ESPERA DE CARGA (causa #1 de "no se ejecuta" en Delta)
+if not game:IsLoaded() then
+    pcall(function() game.Loaded:Wait() end)
+end
+
+--// ESPERA DE LOCALPLAYER (causa #2: a veces aún es nil al inyectar)
+local localPlayer = Players.LocalPlayer
+if not localPlayer then
+    localPlayer = Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+end
 
 --// Tema
 local COLOR_BG  = Color3.fromRGB(12, 12, 18)
@@ -38,6 +54,20 @@ local function myRoot() local c = localPlayer.Character return c and c:FindFirst
 local function tween(o, i, p) pcall(function() TweenService:Create(o, i or TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), p):Play() end) end
 local function corner(o, r) local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, r or 10) c.Parent = o return c end
 local function stroke(o, col, t) local s = Instance.new("UIStroke") s.Color = col s.Thickness = t or 1 s.Parent = o return s end
+-- compat: algunos builds viejos no traen table.clear
+local function wipe(t)
+    if table.clear then table.clear(t) else for k in pairs(t) do t[k] = nil end end
+end
+
+--// Parent seguro de GUIs (Delta a veces tarda en crear PlayerGui)
+local function parentGui(g)
+    local ok = pcall(function() g.Parent = localPlayer:WaitForChild("PlayerGui", 20) end)
+    if ok and g.Parent then return true end
+    local ok2 = pcall(function() g.Parent = game:GetService("CoreGui") end)
+    if ok2 and g.Parent then return true end
+    pcall(function() g.Parent = localPlayer end)
+    return false
+end
 
 --// Anti-fugas: si se re-ejecuta, se matan los loops viejos y se limpia todo
 if _G.__ZVM_NORESTORE then pcall(_G.__ZVM_NORESTORE) end
@@ -52,8 +82,13 @@ _G.__ZVM_NORESTORE = function()
     for p, was in pairs(savedCollide) do
         pcall(function() if p and p.Parent then p.CanCollide = was end end)
     end
-    table.clear(savedCollide)
+    wipe(savedCollide)
 end
+
+--============================================================
+--  CONSTRUCCIÓN PRINCIPAL (protegida: si falla, se ve el error)
+--============================================================
+local ok, err = pcall(function()
 
 --// GUI raíz (nombre neutro + limpieza de ejecuciones anteriores)
 for _, v in ipairs(localPlayer.PlayerGui:GetChildren()) do
@@ -64,7 +99,7 @@ gui.Name = "m" .. tostring(math.random(100000, 999999))
 gui:SetAttribute("ZVM", true)
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
-gui.Parent = localPlayer:WaitForChild("PlayerGui")
+parentGui(gui)
 
 --// Toast chiquito (aviso en pantalla)
 local function toast(txt)
@@ -253,7 +288,7 @@ local function setNoclip(v)
         for p, was in pairs(savedCollide) do
             pcall(function() if p and p.Parent then p.CanCollide = was end end)
         end
-        table.clear(savedCollide)
+        wipe(savedCollide)
         toast("Noclip OFF — colisiones restauradas")
     else
         toast("Noclip ON — atraviesa paredes")
@@ -277,7 +312,7 @@ CONN(RunService.Heartbeat:Connect(function()
     end
 end))
 -- al respawnear el personaje nace con colisiones nuevas: arrancamos limpio
-CONN(localPlayer.CharacterAdded:Connect(function() table.clear(savedCollide) end))
+CONN(localPlayer.CharacterAdded:Connect(function() wipe(savedCollide) end))
 
 --// ===== 3) TP A JUGADORES =====
 local listBtn = Instance.new("TextButton")
@@ -319,7 +354,7 @@ local function refreshPlayers()
     end
     local old = list:FindFirstChild("emptyLbl")
     if old then old:Destroy() end
-    table.clear(rowMap)
+    wipe(rowMap)
     local mr = myRoot()
     local n = 0
     for _, p in ipairs(Players:GetPlayers()) do
@@ -408,3 +443,27 @@ end)
 draggable(header, panel, nil)
 
 toast("Mini TP listo — toca ⚡")
+
+end) -- fin pcall
+
+--// Si algo falló, avisar en pantalla en vez de morir en silencio
+if not ok then
+    warn("[Mini TP] Error:", err)
+    local eg = Instance.new("ScreenGui")
+    eg.Name = "e" .. tostring(math.random(100000, 999999))
+    eg.ResetOnSpawn = false
+    eg.IgnoreGuiInset = true
+    parentGui(eg)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -24, 0, 64)
+    lbl.Position = UDim2.new(0, 12, 0, 70)
+    lbl.BackgroundColor3 = Color3.fromRGB(30, 10, 12)
+    lbl.TextColor3 = Color3.fromRGB(255, 130, 130)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 12
+    lbl.TextWrapped = true
+    lbl.Text = "[Mini TP] Error: " .. tostring(err):sub(1, 220)
+    lbl.Parent = eg
+    corner(lbl, 8)
+    task.delay(8, function() pcall(function() eg:Destroy() end) end)
+end
