@@ -37,11 +37,11 @@ local settings = {
     aimDeadzone = 6,
     -- visuals
     espEnabled = false, espNames = true, espDistance = true, espHealthBar = true,
-    espBox = true, espTracer = true, tracerOrigin = "Bottom", espChams = false, espTool = false,
+    espBox = true, espBoxStyle = "Esquinas", espTracer = true, tracerOrigin = "Bottom", espChams = false, espTool = false,
     espRainbow = false, maxDistance = 1500, skeleton = true,
     espXray = true,
     -- movement
-    flyEnabled = false, flySpeed = 60, noclipEnabled = false, speedEnabled = false, customSpeed = 32,
+    flyEnabled = false, flySpeed = 60, flyRotate360 = true, flyWithVehicle = true, noclipEnabled = false, speedEnabled = false, customSpeed = 32,
     jumpEnabled = false, customJump = 100, bhopEnabled = false, infJumpEnabled = false,
     spinEnabled = false, spinSpeed = 50, ctrlClickTpEnabled = false, gravity = 196.2, antiVoid = false,
     tapTp = false, freecam = false,
@@ -793,6 +793,7 @@ createToggle(v1, "Team Check", function(v) settings.teamCheck = v end)
 
 local v2 = createCard(pages["visuals"], "🎨 Estilo", 160)
 createDropdown(v2, "Lineas", {"Bottom", "Center", "Mouse"}, "Bottom", function(v) settings.tracerOrigin = v end)
+createDropdown(v2, "Estilo de caja", {"Esquinas", "Caja", "Punto"}, "Esquinas", function(v) settings.espBoxStyle = v end)
 createToggle(v2, "ESP Arcoíris", function(v) settings.espRainbow = v end)
 createSlider(v2, "Distancia máxima", settings.maxDistance, 100, 5000, function(v) settings.maxDistance = v end)
 
@@ -805,6 +806,8 @@ tFly = createToggle(m1, "Fly", function(v)
 end, "fly")
 table.insert(riskyToggles, tFly)
 createSlider(m1, "Velocidad de vuelo", settings.flySpeed, 10, 200, function(v) settings.flySpeed = v end)
+createToggle(m1, "Giro 360° (mirar abajo)", function(v) settings.flyRotate360 = v end, nil, true)
+createToggle(m1, "Volar con vehículos", function(v) settings.flyWithVehicle = v end, nil, true)
 local tNoclip
 tNoclip = createToggle(m1, "Noclip", function(v)
     if v and ghostBlock() then tNoclip.Set(false) return end
@@ -1380,7 +1383,7 @@ end
 local function clearESP(plr)
     local o = espData[plr]
     if o then
-        safeDestroy(o.hl) safeDestroy(o.bb) safeDestroy(o.line) safeDestroy(o.box)
+        safeDestroy(o.hl) safeDestroy(o.bb) safeDestroy(o.line) safeDestroy(o.box) safeDestroy(o.dot) safeDestroy(o.vhpBg)
         if o.sk then for _, f in ipairs(o.sk) do safeDestroy(f) end end
         if o.skj then for _, f in ipairs(o.skj) do safeDestroy(f) end end
         espData[plr] = nil
@@ -1450,23 +1453,57 @@ local function buildESP(plr, char)
     bb.Parent = char
     local name = Instance.new("TextLabel")
     name.Size = UDim2.new(1, 0, 0, 16) name.BackgroundTransparency = 1
-    name.Font = FONT_BOLD name.TextSize = 12 name.TextColor3 = Color3.fromRGB(255,255,255)
-    name.TextStrokeTransparency = 0.4 name.Parent = bb objs.name = name
-    local hpBg = Instance.new("Frame")
-    hpBg.Size = UDim2.new(1, -40, 0, 5) hpBg.Position = UDim2.new(0, 20, 0, 20)
-    hpBg.BackgroundColor3 = Color3.fromRGB(25, 25, 35) hpBg.Parent = bb corner(hpBg, 99) objs.hpBg = hpBg
-    local hpFill = Instance.new("Frame") hpFill.Size = UDim2.new(1, 0, 1, 0) hpFill.Parent = hpBg corner(hpFill, 99) objs.hpFill = hpFill
+    name.Font = FONT_BOLD name.TextSize = 13 name.TextColor3 = Color3.fromRGB(255,255,255)
+    name.TextStrokeTransparency = 0.35 name.Parent = bb objs.name = name
+    local dist = Instance.new("TextLabel")
+    dist.Size = UDim2.new(1, 0, 0, 12) dist.Position = UDim2.new(0, 0, 0, 15)
+    dist.BackgroundTransparency = 1 dist.Font = FONT_MAIN dist.TextSize = 10
+    dist.TextColor3 = Color3.fromRGB(205, 205, 220)
+    dist.TextStrokeTransparency = 0.45 dist.Parent = bb objs.dist = dist
     local tool = Instance.new("TextLabel")
-    tool.Size = UDim2.new(1, 0, 0, 14) tool.Position = UDim2.new(0, 0, 0, 28) tool.BackgroundTransparency = 1
-    tool.Font = FONT_MAIN tool.TextSize = 10 tool.TextColor3 = Color3.fromRGB(255, 220, 120)
-    tool.TextStrokeTransparency = 0.4 tool.Parent = bb objs.tool = tool
+    tool.Size = UDim2.new(1, 0, 0, 12) tool.Position = UDim2.new(0, 0, 0, 27)
+    tool.BackgroundTransparency = 1 tool.Font = FONT_MAIN tool.TextSize = 10
+    tool.TextColor3 = Color3.fromRGB(255, 220, 120)
+    tool.TextStrokeTransparency = 0.45 tool.Parent = bb objs.tool = tool
     objs.bb = bb
     espCharOf[plr] = char
+    -- tracer con degradado: nace invisible desde el origen y se afirma hacia el jugador
     local line = Instance.new("Frame")
     line.AnchorPoint = Vector2.new(0.5, 0.5) line.BorderSizePixel = 0 line.Visible = false line.Parent = gui objs.line = line
+    local lg = Instance.new("UIGradient")
+    lg.Rotation = 90
+    lg.Color = ColorSequence.new(Color3.new(1, 1, 1))
+    lg.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.7, 0.5), NumberSequenceKeypoint.new(1, 0),
+    })
+    lg.Parent = line
+    -- caja: estilo "Caja" usa el borde, "Esquinas" usa 8 segmentos en las puntas
     local box = Instance.new("Frame")
     box.BackgroundTransparency = 1 box.Visible = false box.Parent = gui objs.box = box
-    local bs = stroke(box, espColor(), 1.6) objs.boxStroke = bs
+    local bs = stroke(box, espColor(), 1.5) bs.Enabled = false objs.boxStroke = bs
+    objs.corners = {}
+    for i = 1, 8 do
+        local f = Instance.new("Frame")
+        f.BorderSizePixel = 0 f.BackgroundColor3 = espColor() f.Visible = false f.Parent = box
+        objs.corners[i] = f
+    end
+    -- punto (estilo minimalista)
+    local dot = Instance.new("Frame")
+    dot.AnchorPoint = Vector2.new(0.5, 0.5) dot.BorderSizePixel = 0
+    dot.Size = UDim2.new(0, 7, 0, 7) dot.BackgroundColor3 = espColor()
+    dot.Visible = false dot.Parent = gui
+    corner(dot, 999) stroke(dot, Color3.fromRGB(0, 0, 0), 1, 0.5)
+    objs.dot = dot
+    -- barra de vida vertical, flotando al costado de la caja
+    local vhpBg = Instance.new("Frame")
+    vhpBg.BorderSizePixel = 0 vhpBg.Size = UDim2.new(0, 4, 0, 10)
+    vhpBg.BackgroundColor3 = Color3.fromRGB(18, 18, 26) vhpBg.Visible = false vhpBg.Parent = gui
+    corner(vhpBg, 99) objs.vhpBg = vhpBg
+    local vhpFill = Instance.new("Frame")
+    vhpFill.AnchorPoint = Vector2.new(0, 1) vhpFill.BorderSizePixel = 0
+    vhpFill.Position = UDim2.new(0, 0, 1, 0) vhpFill.Size = UDim2.new(1, 0, 1, 0)
+    vhpFill.BackgroundColor3 = Color3.fromRGB(90, 255, 130) vhpFill.Parent = vhpBg
+    corner(vhpFill, 99) objs.vhpFill = vhpFill
     espData[plr] = objs
 end
 local function updateESP(plr)
@@ -1481,6 +1518,7 @@ local function updateESP(plr)
     local dist = math.floor((lr.Position - root.Position).Magnitude)
     if dist > settings.maxDistance or (hum and hum.Health <= 0) then
         objs.bb.Enabled = false objs.line.Visible = false objs.box.Visible = false
+        objs.dot.Visible = false objs.vhpBg.Visible = false
         hideSk(objs)
         return
     end
@@ -1489,21 +1527,13 @@ local function updateESP(plr)
     if settings.teamCheck and sameTeam(plr, localPlayer) then
         col = Color3.fromRGB(90, 255, 130)
     end
-    objs.bb.Enabled = true
-    -- nombre + dist
-    local txt = ""
-    if settings.espNames then txt = plr.DisplayName .. " " end
-    if settings.espDistance then txt = txt .. "[" .. dist .. "m]" end
-    objs.name.Text = txt ~= "" and txt or plr.Name
-    objs.name.Visible = (settings.espNames or settings.espDistance)
+    objs.bb.Enabled = settings.espNames or settings.espDistance or settings.espTool
+    -- nombre arriba, distancia debajo (separados se lee mejor)
+    objs.name.Visible = settings.espNames
+    objs.name.Text = settings.espNames and plr.DisplayName or plr.Name
     objs.name.TextColor3 = col
-    -- vida (solo si hay humanoide real; en bruto se oculta la barra)
-    objs.hpBg.Visible = settings.espHealthBar and hum ~= nil
-    if hum and settings.espHealthBar then
-        local pct = math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1)
-        objs.hpFill.Size = UDim2.new(pct, 0, 1, 0)
-        objs.hpFill.BackgroundColor3 = Color3.fromHSV(pct * 0.33, 1, 1)
-    end
+    objs.dist.Visible = settings.espDistance
+    objs.dist.Text = "[" .. dist .. " m]"
     -- herramienta
     if settings.espTool then
         local t = char:FindFirstChildOfClass("Tool")
@@ -1520,29 +1550,73 @@ local function updateESP(plr)
             else startV = UserInputService:GetMouseLocation() end
             local endV = Vector2.new(sp.X, sp.Y)
             local d = (endV - startV).Magnitude
-            objs.line.Size = UDim2.new(0, 1.25, 0, d)
+            objs.line.Size = UDim2.new(0, 1, 0, d)
             objs.line.Position = UDim2.new(0, (startV.X + endV.X) / 2, 0, (startV.Y + endV.Y) / 2)
             objs.line.Rotation = math.deg(math.atan2(endV.Y - startV.Y, endV.X - startV.X)) - 90
             objs.line.BackgroundColor3 = col objs.line.Visible = true
         else objs.line.Visible = false end
     else objs.line.Visible = false end
-    -- box 2D (con fallback si no hay Head)
-    if settings.espBox then
-        local head = char:FindFirstChild("Head")
-        local _, on = camera:WorldToViewportPoint(root.Position)
-        if on then
-            local top3d = head and (head.Position + Vector3.new(0, 0.6, 0)) or (root.Position + Vector3.new(0, 2.5, 0))
-            local bot3d = root.Position - Vector3.new(0, 3, 0)
-            local hp = camera:WorldToViewportPoint(top3d)
-            local lp = camera:WorldToViewportPoint(bot3d)
-            local h = math.abs(hp.Y - lp.Y) local w = h * 0.62
-            if h > 4 then
-                objs.box.Size = UDim2.new(0, w, 0, h)
-                objs.box.Position = UDim2.new(0, hp.X - w / 2, 0, hp.Y)
-                objs.box.Visible = true objs.boxStroke.Color = col
-            else objs.box.Visible = false end
-        else objs.box.Visible = false end
-    else objs.box.Visible = false end
+    -- caja 2D + barra de vida lateral (coordenadas calculadas una sola vez)
+    objs.box.Visible = false
+    objs.dot.Visible = false
+    objs.vhpBg.Visible = false
+    local head = char:FindFirstChild("Head")
+    local _, onB = camera:WorldToViewportPoint(root.Position)
+    if (settings.espBox or settings.espHealthBar) and onB then
+        local top3d = head and (head.Position + Vector3.new(0, 0.6, 0)) or (root.Position + Vector3.new(0, 2.5, 0))
+        local bot3d = root.Position - Vector3.new(0, 3, 0)
+        local hpP = camera:WorldToViewportPoint(top3d)
+        local lpP = camera:WorldToViewportPoint(bot3d)
+        local bh = math.abs(hpP.Y - lpP.Y)
+        if bh > 4 then
+            local bw = bh * 0.62
+            local bx, by = hpP.X - bw / 2, hpP.Y
+            -- barra de vida vertical al costado izquierdo de la caja
+            if settings.espHealthBar and hum then
+                local pct = math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1)
+                objs.vhpBg.Position = UDim2.new(0, bx - 8, 0, by)
+                objs.vhpBg.Size = UDim2.new(0, 4, 0, bh)
+                objs.vhpFill.Size = UDim2.new(1, 0, pct, 0)
+                objs.vhpFill.BackgroundColor3 = Color3.fromHSV(pct * 0.33, 1, 1)
+                objs.vhpBg.Visible = true
+            end
+            if settings.espBox then
+                local style = settings.espBoxStyle or "Esquinas"
+                if style == "Punto" then
+                    local d3 = head and head.Position or (root.Position + Vector3.new(0, 1.5, 0))
+                    local dS, dOn = camera:WorldToViewportPoint(d3)
+                    if dOn then
+                        objs.dot.Position = UDim2.new(0, dS.X, 0, dS.Y)
+                        objs.dot.BackgroundColor3 = col
+                        objs.dot.Visible = true
+                    end
+                else
+                    objs.box.Size = UDim2.new(0, bw, 0, bh)
+                    objs.box.Position = UDim2.new(0, bx, 0, by)
+                    objs.box.Visible = true
+                    if style == "Caja" then
+                        objs.boxStroke.Enabled = true
+                        objs.boxStroke.Color = col
+                        for _, f in ipairs(objs.corners) do f.Visible = false end
+                    else
+                        -- esquinas tipo HUD moderno: 4 puntas en L que escalan con la caja
+                        objs.boxStroke.Enabled = false
+                        local cl = math.clamp(bh * 0.2, 4, 14)
+                        local cs = objs.corners
+                        cs[1].Size = UDim2.new(0, 2, 0, cl) cs[1].Position = UDim2.new(0, 0, 0, 0)
+                        cs[2].Size = UDim2.new(0, cl, 0, 2) cs[2].Position = UDim2.new(0, 0, 0, 0)
+                        cs[3].Size = UDim2.new(0, 2, 0, cl) cs[3].Position = UDim2.new(1, -2, 0, 0)
+                        cs[4].Size = UDim2.new(0, cl, 0, 2) cs[4].Position = UDim2.new(1, -cl, 0, 0)
+                        cs[5].Size = UDim2.new(0, 2, 0, cl) cs[5].Position = UDim2.new(0, 0, 1, -cl)
+                        cs[6].Size = UDim2.new(0, cl, 0, 2) cs[6].Position = UDim2.new(0, 0, 1, -2)
+                        cs[7].Size = UDim2.new(0, 2, 0, cl) cs[7].Position = UDim2.new(1, -2, 1, -cl)
+                        cs[8].Size = UDim2.new(0, cl, 0, 2) cs[8].Position = UDim2.new(1, -cl, 1, -2)
+                        for _, f in ipairs(cs) do f.BackgroundColor3 = col f.Visible = true end
+                    end
+                end
+            end
+        end
+    end
     -- esqueleto sutil (huesos finos + puntos en articulaciones)
     if settings.skeleton then
         local pm = {}
@@ -2033,43 +2107,123 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 -- Fly (Heartbeat, compatible móvil con joystick)
+-- + Giro 360°: el personaje copia TODA la orientación de la cámara (pitch/roll incluidos).
+-- + Vuelo con vehículos: sentado en un asiento se maneja el CARRO entero con otros controles:
+--   PC: W/S adelante/atrás (según el carro), A/D gira el carro, Ctrl sube, Shift baja.
+--   MÓVIL: joystick = avanzar/girar (análogo, a medio palo media velocidad) + ▲▼ subir/bajar.
+--   El personaje va soldado al asiento (no se sale) y Space/jump está bloqueado mientras volás.
+local flySeatGuard = false -- protege el asiento mientras volás sentado
+local function releaseSeatGuard()
+    if flySeatGuard then
+        flySeatGuard = false
+        pcall(function()
+            local hh = myHum()
+            if hh then hh:SetStateEnabled(Enum.HumanoidStateType.Jumping, true) end
+        end)
+    end
+end
 RunService.Heartbeat:Connect(function(dt)
-    if dead then return end
+    if dead then releaseSeatGuard() return end
     local r = myRoot() local h = myHum()
-    if not r or not h then return end
+    if not r or not h then releaseSeatGuard() return end
     local trollActive = settings.trollTrackEnabled or settings.trollOrbitEnabled or settings.flingEnabled
     if settings.flyEnabled and not settings.ghostMode and not trollActive then
-        h.PlatformStand = true
         local cf = camera.CFrame
-        local mv = Vector3.zero
-        if isTouch then
-            -- móvil: joystick (MoveDirection) + botones táctiles
-            local md = h.MoveDirection
-            if md.Magnitude > 0.1 then
-                local fwd = cf.LookVector * Vector3.new(1, 0, 1)
-                local rgt = cf.RightVector * Vector3.new(1, 0, 1)
-                if fwd.Magnitude > 0 then fwd = fwd.Unit else fwd = Vector3.zero end
-                if rgt.Magnitude > 0 then rgt = rgt.Unit else rgt = Vector3.zero end
-                mv = mv + (fwd * -md.Z) + (rgt * md.X)
-                -- joystick arriba = avanzar; si mira arriba/abajo también vuela vertical un poco
-                mv = mv + Vector3.new(0, (-md.Z) * cf.LookVector.Y * 0.8, 0)
+        local seat = h.SeatPart
+        local seated = (seat ~= nil and seat:IsA("BasePart")) and settings.flyWithVehicle
+        if seated then
+            -- ===== VUELO CON VEHÍCULO — controles de manejo =====
+            -- W/S: adelante / atrás (según hacia dónde apunta el CARRO)
+            -- A/D: girar el carro (izquierda / derecha)
+            -- Ctrl: subir   |   Shift (izq): bajar   |   ▲▼ táctiles: subir / bajar
+            -- El personaje va soldado al asiento: vuela el carro entero.
+            if not flySeatGuard then
+                flySeatGuard = true
+                pcall(function() h:SetStateEnabled(Enum.HumanoidStateType.Jumping, false) end)
             end
+            if h.Jump then h.Jump = false end -- Space no te saca del carro
+            pcall(function()
+                h.PlatformStand = false
+                local vroot = seat.AssemblyRootPart or seat
+                local fwd = vroot.CFrame.LookVector
+                local flat = Vector3.new(fwd.X, 0, fwd.Z)
+                if flat.Magnitude > 0.01 then flat = flat.Unit else flat = Vector3.new(0, 0, -1) end
+                local mv = Vector3.zero
+                local turn = 0 -- +1 gira izquierda, -1 gira derecha
+                if seat:IsA("VehicleSeat") then
+                    -- COMPATIBLE CELULAR Y PC: Roblox manda el input del asiento a
+                    -- ThrottleFloat/SteerFloat en ambas plataformas (joystick móvil
+                    -- y teclas WASD). Analogico: a medio palo, media velocidad.
+                    local th = seat.ThrottleFloat -- -1 atrás .. 1 adelante
+                    local st = seat.SteerFloat    -- -1 izquierda .. 1 derecha
+                    if math.abs(th) > 0.05 then mv = mv + (flat * th) end
+                    if math.abs(st) > 0.05 then turn = -st end
+                elseif not isTouch then
+                    -- asiento común (sin motor) en PC: teclas directas
+                    if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + flat end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - flat end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.A) then turn = turn + 1 end
+                    if UserInputService:IsKeyDown(Enum.KeyCode.D) then turn = turn - 1 end
+                end
+                if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then
+                    mv = mv + Vector3.new(0, 1, 0)
+                end
+                if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0, 1, 0) end
+                if flyUpHeld then mv = mv + Vector3.new(0, 1, 0) end
+                if flyDownHeld then mv = mv - Vector3.new(0, 1, 0) end
+                if mv.Magnitude > 1 then mv = mv.Unit end
+                if mv.Magnitude > 0.01 then
+                    vroot.AssemblyLinearVelocity = mv * settings.flySpeed
+                else
+                    vroot.AssemblyLinearVelocity = Vector3.zero -- hover: queda flotando
+                end
+                -- girar el carro sobre su eje vertical (A/D)
+                local turnRate = math.clamp(settings.flySpeed / 45, 1, 4)
+                vroot.AssemblyAngularVelocity = Vector3.new(0, turn * turnRate, 0)
+            end)
         else
-            -- PC: teclas (una sola vez; MoveDirection ya las incluye y duplicaba = diagonal)
-            if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - cf.LookVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.A) then mv = mv - cf.RightVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.D) then mv = mv + cf.RightVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0, 1, 0) end
-            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0, 1, 0) end
+            -- ===== VUELO DEL PERSONAJE (controles normales) =====
+            local mv = Vector3.zero
+            if isTouch then
+                -- móvil: joystick (MoveDirection) + botones táctiles
+                local md = h.MoveDirection
+                if md.Magnitude > 0.1 then
+                    local fwd = cf.LookVector * Vector3.new(1, 0, 1)
+                    local rgt = cf.RightVector * Vector3.new(1, 0, 1)
+                    if fwd.Magnitude > 0 then fwd = fwd.Unit else fwd = Vector3.zero end
+                    if rgt.Magnitude > 0 then rgt = rgt.Unit else rgt = Vector3.zero end
+                    mv = mv + (fwd * -md.Z) + (rgt * md.X)
+                    -- joystick arriba = avanzar; si mira arriba/abajo también vuela vertical un poco
+                    mv = mv + Vector3.new(0, (-md.Z) * cf.LookVector.Y * 0.8, 0)
+                end
+            else
+                -- PC: teclas (una sola vez; MoveDirection ya las incluye y duplicaba = diagonal)
+                if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - cf.LookVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.A) then mv = mv - cf.RightVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.D) then mv = mv + cf.RightVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0, 1, 0) end
+                if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0, 1, 0) end
+            end
+            if flyUpHeld then mv = mv + Vector3.new(0, 1, 0) end
+            if flyDownHeld then mv = mv - Vector3.new(0, 1, 0) end
+            if mv.Magnitude > 1 then mv = mv.Unit end
+            h.PlatformStand = true
+            if settings.flyRotate360 then
+                -- Rotación completa: el personaje mira hacia donde mira la cámara,
+                -- incluido abajo/arriba y el roll (todos los ejes).
+                local look = cf.LookVector
+                if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) end
+                r.CFrame = CFrame.lookAt(r.Position, r.Position + look, cf.UpVector)
+            end
+            r.CFrame = r.CFrame + (mv * settings.flySpeed * dt)
+            r.Velocity = Vector3.zero r.AssemblyLinearVelocity = Vector3.zero r.RotVelocity = Vector3.zero
         end
-        if flyUpHeld then mv = mv + Vector3.new(0, 1, 0) end
-        if flyDownHeld then mv = mv - Vector3.new(0, 1, 0) end
-        if mv.Magnitude > 1 then mv = mv.Unit end
-        r.CFrame = r.CFrame + (mv * settings.flySpeed * dt)
-        r.Velocity = Vector3.zero r.AssemblyLinearVelocity = Vector3.zero r.RotVelocity = Vector3.zero
-    elseif not trollActive then
-        if h.PlatformStand and not settings.spectateEnabled then h.PlatformStand = false end
+    else
+        releaseSeatGuard()
+        if not trollActive then
+            if h.PlatformStand and not settings.spectateEnabled then h.PlatformStand = false end
+        end
     end
 end)
 
